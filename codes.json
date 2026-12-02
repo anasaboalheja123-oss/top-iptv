@@ -1,0 +1,17 @@
+{
+  "app_message": "أهلاً بك في تطبيق Top IPTV! البث يعمل 24 ساعة بأعلى جودة.",
+  "codes": {
+    "FREE2026": {
+      "active": true,
+      "expires": "2027-12-31",
+      "playlist_url": "https://github.io",
+      "category_name": "الباقة العربية المفتوحة"
+    },
+    "VIP100": {
+      "active": true,
+      "expires": "2027-12-31",
+      "playlist_url": "https://github.io",
+      "category_name": "الباقة الشاملة العالمية"
+    }
+  }
+}
