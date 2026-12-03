@@ -1,0 +1,21 @@
+name: Generate VIP Codes
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-codes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Code Generator
+        run: python3 generate_codes.py
+      - name: Save Codes
+        run: |
+          git config user.name "CodeBot"
+          git config user.email "bot@github.com"
+          git add codes.json my_generated_codes.txt
+          git commit -m "Generated 2000 new VIP codes" || exit 0
+          git push
