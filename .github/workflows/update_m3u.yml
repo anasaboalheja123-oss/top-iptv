@@ -5,6 +5,7 @@ on:
     paths:
       - 'sources.txt'
       - 'vod.m3u'
+      - 'archive_sources.txt'
   workflow_dispatch:
   schedule:
     - cron: '0 */12 * * *'
@@ -18,32 +19,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Merge and Categorize M3U
+      - name: Merge M3U and Archive.org
         run: |
           python3 -c '
-          import urllib.request, re
+          import urllib.request, urllib.parse, json, re, os
           out = ["#EXTM3U"]
-          with open("sources.txt", "r", encoding="utf-8") as f:
-              lines = [l.strip() for l in f if "|" in l and "http" in l]
-          for entry in lines:
-              cat, u = entry.split("|", 1)
-              cat, u = cat.strip(), u.strip()
-              try:
-                  req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-                  text = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore")
-                  for line in text.splitlines():
-                      line = line.strip()
-                      if line.startswith("#EXTINF"):
-                          if cat != "VOD":
-                              if "group-title=\"" in line:
-                                  line = re.sub(r"group-title=\"[^\"]*\"", f"group-title=\"{cat}\"", line)
-                              else:
-                                  line = line.replace("#EXTINF:-1", f"#EXTINF:-1 group-title=\"{cat}\"", 1)
-                          out.append(line)
-                      elif line.startswith("http"):
-                          out.append(line)
-              except Exception as e:
-                  print("Skipped:", u, e)
+          headers = {"User-Agent": "Mozilla/5.0"}
+
+          if os.path.exists("sources.txt"):
+              with open("sources.txt", "r", encoding="utf-8") as f:
+                  for entry in [l.strip() for l in f if "|" in l and "http" in l]:
+                      cat, u = [x.strip() for x in entry.split("|", 1)]
+                      try:
+                          req = urllib.request.Request(u, headers=headers)
+                          text = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore")
+                          for line in text.splitlines():
+                              line = line.strip()
+                              if line.startswith("#EXTINF"):
+                                  if cat != "VOD":
+                                      if "group-title=\"" in line:
+                                          line = re.sub(r"group-title=\"[^\"]*\"", f"group-title=\"{cat}\"", line)
+                                      else:
+                                          line = line.replace("#EXTINF:-1", f"#EXTINF:-1 group-title=\"{cat}\"", 1)
+                                  out.append(line)
+                              elif line.startswith("http"):
+                                  out.append(line)
+                      except Exception as e:
+                          print("Skipped:", u, e)
+
+          if os.path.exists("archive_sources.txt"):
+              with open("archive_sources.txt", "r", encoding="utf-8") as f:
+                  for entry in [l.strip() for l in f if "|" in l and "/details/" in l]:
+                      cat, u = [x.strip() for x in entry.split("|", 1)]
+                      item_id = u.split("/details/")[1].split("/")[0].split("?")[0]
+                      try:
+                          base = "https://archive" + ".org"
+                          meta_url = f"{base}/metadata/{item_id}"
+                          data = json.loads(urllib.request.urlopen(urllib.request.Request(meta_url, headers=headers), timeout=25).read().decode("utf-8"))
+                          poster = f"{base}/services/img/{item_id}"
+                          mp4s = sorted([file["name"] for file in data.get("files", []) if file.get("name", "").lower().endswith(".mp4")])
+                          for fname in mp4s:
+                              title = fname.rsplit(".", 1)[0].replace("_", " ")
+                              encoded = urllib.parse.quote(fname)
+                              out.append(f"#EXTINF:-1 tvg-logo=\"{poster}\" group-title=\"{cat}\",{title}")
+                              out.append(f"{base}/download/{item_id}/{encoded}")
+                      except Exception as e:
+                          print("Archive error:", item_id, e)
+
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(out))
           '
