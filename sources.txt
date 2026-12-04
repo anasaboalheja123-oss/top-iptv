@@ -1,36 +1,5 @@
-https://iptv-org.github.io/iptv/languages/ara.m3u
-https://iptv-org.github.io/iptv/countries/ps.m3u
-https://iptv-org.github.io/iptv/countries/jo.m3u
-https://iptv-org.github.io/iptv/countries/eg.m3u
-https://iptv-org.github.io/iptv/countries/sa.m3u
-https://iptv-org.github.io/iptv/categories/movies.m3u
-https://iptv-org.github.io/iptv/categories/series.m3u
-https://iptv-org.github.io/iptv/categories/sports.m3u
-https://iptv-org.github.io/iptv/categories/kids.m3u
-https://iptv-org.github.io/iptv/categories/documentary.m3u
-https://iptv-org.github.io/iptv/languages/ara.m3u
-https://iptv-org.github.io/iptv/countries/ps.m3u
-https://iptv-org.github.io/iptv/countries/jo.m3u
-https://iptv-org.github.io/iptv/countries/eg.m3u
-https://iptv-org.github.io/iptv/countries/sa.m3u
-https://iptv-org.github.io/iptv/countries/ae.m3u
-https://iptv-org.github.io/iptv/countries/lb.m3u
-https://iptv-org.github.io/iptv/countries/sy.m3u
-https://iptv-org.github.io/iptv/countries/iq.m3u
-https://iptv-org.github.io/iptv/countries/ma.m3u
-https://iptv-org.github.io/iptv/countries/dz.m3u
-https://iptv-org.github.io/iptv/countries/tn.m3u
-https://iptv-org.github.io/iptv/countries/kw.m3u
-https://iptv-org.github.io/iptv/countries/qa.m3u
-https://iptv-org.github.io/iptv/categories/movies.m3u
-https://iptv-org.github.io/iptv/categories/series.m3u
-https://iptv-org.github.io/iptv/categories/entertainment.m3u
-https://iptv-org.github.io/iptv/categories/comedy.m3u
-https://iptv-org.github.io/iptv/categories/classic.m3u
-https://iptv-org.github.io/iptv/categories/sports.m3u
-https://iptv-org.github.io/iptv/categories/kids.m3u
-https://iptv-org.github.io/iptv/categories/documentary.m3u
-https://iptv-org.github.io/iptv/categories/news.m3u
-https://iptv-org.github.io/iptv/categories/music.m3u
-https://iptv-org.github.io/iptv/categories/cooking.m3u
-https://iptv-org.github.io/iptv/categories/general.m3u
+قنوات عربية|https://iptv-org.github.io/iptv/languages/ara.m3u
+قنوات عالمية|https://iptv-org.github.io/iptv/languages/eng.m3u
+قنوات عبرية|https://iptv-org.github.io/iptv/languages/heb.m3u
+رياضة|https://iptv-org.github.io/iptv/categories/sports.m3u
+
