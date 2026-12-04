@@ -1,6 +1,10 @@
 name: Update M3U Playlist
 
 on:
+  push:
+    paths:
+      - 'sources.txt'
+      - 'vod.m3u'
   workflow_dispatch:
   schedule:
     - cron: '0 */12 * * *'
@@ -14,22 +18,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Merge M3U Sources
+      - name: Merge and Categorize M3U
         run: |
           python3 -c "
-          import urllib.request
+          import urllib.request, re
           out = ['#EXTM3U']
           with open('sources.txt', 'r', encoding='utf-8') as f:
-              urls = [line.strip() for line in f if line.strip().startswith('http')]
-          for u in urls:
+              lines = [l.strip() for l in f if '|' in l and 'http' in l]
+          for entry in lines:
+              cat, u = entry.split('|', 1)
+              cat, u = cat.strip(), u.strip()
               try:
                   req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
-                  text = urllib.request.urlopen(req, timeout=20).read().decode('utf-8', errors='ignore')
+                  text = urllib.request.urlopen(req, timeout=25).read().decode('utf-8', errors='ignore')
                   for line in text.splitlines():
-                      if line.strip() and not line.startswith('#EXTM3U'):
+                      line = line.strip()
+                      if line.startswith('#EXTINF'):
+                          if cat != 'VOD':
+                              if 'group-title=\"' in line:
+                                  line = re.sub(r'group-title=\"[^\"]*\"', f'group-title=\"{cat}\"', line)
+                              else:
+                                  line = line.replace('#EXTINF:-1', f'#EXTINF:-1 group-title=\"{cat}\"', 1)
+                          out.append(line)
+                      elif line.startswith('http'):
                           out.append(line)
               except Exception as e:
-                  print('Failed:', u, e)
+                  print('Skipped:', u, e)
           with open('all_in_one.m3u', 'w', encoding='utf-8') as f:
               f.write('\n'.join(out))
           "
@@ -39,5 +53,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@https://github.com"
           git add all_in_one.m3u
-          git commit -m "Auto update all_in_one.m3u" || exit 0
+          git commit -m "Update categorized playlist" || exit 0
           git push
