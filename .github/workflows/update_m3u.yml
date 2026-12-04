@@ -20,38 +20,38 @@ jobs:
 
       - name: Merge and Categorize M3U
         run: |
-          python3 -c "
+          python3 -c '
           import urllib.request, re
-          out = ['#EXTM3U']
-          with open('sources.txt', 'r', encoding='utf-8') as f:
-              lines = [l.strip() for l in f if '|' in l and 'http' in l]
+          out = ["#EXTM3U"]
+          with open("sources.txt", "r", encoding="utf-8") as f:
+              lines = [l.strip() for l in f if "|" in l and "http" in l]
           for entry in lines:
-              cat, u = entry.split('|', 1)
+              cat, u = entry.split("|", 1)
               cat, u = cat.strip(), u.strip()
               try:
-                  req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
-                  text = urllib.request.urlopen(req, timeout=25).read().decode('utf-8', errors='ignore')
+                  req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+                  text = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore")
                   for line in text.splitlines():
                       line = line.strip()
-                      if line.startswith('#EXTINF'):
-                          if cat != 'VOD':
-                              if 'group-title=\"' in line:
-                                  line = re.sub(r'group-title=\"[^\"]*\"', f'group-title=\"{cat}\"', line)
+                      if line.startswith("#EXTINF"):
+                          if cat != "VOD":
+                              if "group-title=\"" in line:
+                                  line = re.sub(r"group-title=\"[^\"]*\"", f"group-title=\"{cat}\"", line)
                               else:
-                                  line = line.replace('#EXTINF:-1', f'#EXTINF:-1 group-title=\"{cat}\"', 1)
+                                  line = line.replace("#EXTINF:-1", f"#EXTINF:-1 group-title=\"{cat}\"", 1)
                           out.append(line)
-                      elif line.startswith('http'):
+                      elif line.startswith("http"):
                           out.append(line)
               except Exception as e:
-                  print('Skipped:', u, e)
-          with open('all_in_one.m3u', 'w', encoding='utf-8') as f:
-              f.write('\n'.join(out))
-          "
+                  print("Skipped:", u, e)
+          with open("all_in_one.m3u", "w", encoding="utf-8") as f:
+              f.write("\n".join(out))
+          '
 
       - name: Commit and Push
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@https://github.com"
+          git config user.email "actions@github.local"
           git add all_in_one.m3u
           git commit -m "Update categorized playlist" || exit 0
           git push
