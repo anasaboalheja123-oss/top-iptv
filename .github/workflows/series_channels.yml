@@ -1,0 +1,109 @@
+name: Build Mixed Series Channels
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */12 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keep Foreign Series and Translate Arabic Series
+        run: |
+          python3 -c '
+          import urllib.request, re
+
+          def fetch(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+              return urllib.request.urlopen(req).read().decode("utf-8", errors="ignore").splitlines()
+
+          series_lines = fetch("https://iptv-org." + "github.io/iptv/categories/series.m3u")
+          ara_lines = fetch("https://iptv-org." + "github.io/iptv/languages/ara.m3u")
+
+          arabic_keywords = [
+              "shahid", "maraya", "bab al hara", "nasamat", "weyyak", "hayba",
+              "dayaa", "boqaa", "buqaa", "kebeer", "roya", "mbc", "rotana",
+              "zee alwan", "panoramic", "hekayat", "dubai", "abu dhabi", "syria", "drama"
+          ]
+
+          translations = {
+              "Maraya": "مرايا",
+              "Bab Al Hara": "باب الحارة",
+              "Nasamat Ayloul": "نسمات أيلول",
+              "Al Hayba": "الهيبة",
+              "Dayaa Dayaa": "ضيعة ضايعة",
+              "Buqaa Daw": "بقعة ضوء",
+              "Boqaa Daw": "بقعة ضوء",
+              "El Kebeer": "الكبير أوي",
+              "Shahid": "شاهد",
+              "Weyyak": "وياك",
+              "Drama": "دراما",
+              "Series": "مسلسلات",
+              "Comedy": "كوميديا",
+              "Rotana": "روتانا",
+              "MBC": "إم بي سي",
+              "Roya": "رؤيا",
+              "Zee Alwan": "زي ألوان",
+              "Hekayat": "حكايات",
+              "Classic": "كلاسيك",
+              "Al": "ال"
+          }
+
+          def to_arabic(name):
+              clean = re.sub(r"\s*[\(\[].*?[\)\]]", "", name).strip()
+              for eng, arb in translations.items():
+                  clean = re.sub(r"\b" + re.escape(eng) + r"\b", arb, clean, flags=re.IGNORECASE)
+              return clean
+
+          arabic_list = []
+          foreign_list = []
+          seen_urls = set()
+
+          # 1. استخراج وتعريب قنوات المسلسلات العربية من القائمة العربية
+          for i in range(len(ara_lines) - 1):
+              if ara_lines[i].startswith("#EXTINF") and ara_lines[i+1].startswith("http"):
+                  info = ara_lines[i]
+                  stream = ara_lines[i+1].strip()
+                  raw_name = info.split(",")[-1].strip()
+                  check = (info + " " + raw_name).lower()
+                  if any(k in check for k in ["series", "drama", "shahid", "maraya", "bab al hara", "nasamat", "weyyak", "hayba", "dayaa", "boqaa", "buqaa", "hekayat"]):
+                      seen_urls.add(stream)
+                      ar_name = to_arabic(raw_name)
+                      logo = re.search(r"tvg-logo=\"([^\"]*)\"", info)
+                      logo_url = logo.group(1) if logo else ""
+                      arabic_list.append(f"#EXTINF:-1 tvg-logo=\"{logo_url}\" group-title=\"قنوات مسلسلات\",{ar_name}")
+                      arabic_list.append(stream)
+
+          # 2. الإبقاء على قنوات المسلسلات الأجنبية بأسمائها الأصلية
+          for i in range(len(series_lines) - 1):
+              if series_lines[i].startswith("#EXTINF") and series_lines[i+1].startswith("http"):
+                  info = series_lines[i]
+                  stream = series_lines[i+1].strip()
+                  if stream in seen_urls:
+                      continue
+                  seen_urls.add(stream)
+                  raw_name = info.split(",")[-1].strip()
+                  logo = re.search(r"tvg-logo=\"([^\"]*)\"", info)
+                  logo_url = logo.group(1) if logo else ""
+                  foreign_list.append(f"#EXTINF:-1 tvg-logo=\"{logo_url}\" group-title=\"قنوات مسلسلات\",{raw_name}")
+                  foreign_list.append(stream)
+
+          out = ["#EXTM3U"] + arabic_list + foreign_list
+          with open("mixed_series.m3u", "w", encoding="utf-8") as f:
+              f.write("\n".join(out) + "\n")
+          print(f"Arabic: {len(arabic_list)//2}, Foreign: {len(foreign_list)//2}")
+          '
+
+      - name: Commit file
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add mixed_series.m3u
+          git commit -m "Update mixed Arabic and foreign series" || exit 0
+          git push
