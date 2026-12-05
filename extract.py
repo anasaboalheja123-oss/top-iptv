@@ -9,7 +9,6 @@ import requests
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
-# مضبوط على 5 حلقات للتجربة السريعة - غيره إلى 500 لما تبلش تنزل المسلسلات كاملة
 MAX_EPISODES_PER_RUN = 5
 CONCURRENT_TABS = 4
 
@@ -22,6 +21,7 @@ HEADERS = {
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
+
 def ensure_dependencies():
     try:
         import playwright
@@ -33,10 +33,12 @@ def ensure_dependencies():
             subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages", "playwright", "beautifulsoup4"], check=True)
         subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=True)
 
+
 def is_series_url_by_pattern(url: str) -> bool:
     u = url.lower()
     keywords = ["/tvshows/", "/series/", "/season/", "playlist?list=", "/مسلسل", "%d9%85%d8%b3%d9%84%d8%b3%d9%84"]
     return any(k in u for k in keywords)
+
 
 def extract_episode_number(text: str, fallback: int) -> int:
     match = re.search(r'(?:الحلقة|حلقة|episode|ep|e)\s*[-:_]?\s*(\d+)', text, re.IGNORECASE)
@@ -45,10 +47,19 @@ def extract_episode_number(text: str, fallback: int) -> int:
     nums = re.findall(r'\d+', text)
     return int(nums[-1]) if nums else fallback
 
+
 def format_episode_title(series_title: str, ep_num: int) -> str:
-    if ep_num >= 100:
-        return f"{series_title} S01 E{ep_num:03d}"
-    return f"{series_title} S01 E{ep_num:02d}"
+    season_match = re.search(r'(S\d{1,2})', series_title, re.IGNORECASE)
+    if season_match:
+        season_tag = season_match.group(1).upper()
+        base_name = re.sub(r'\s*S\d{1,2}\s*', '', series_title, flags=re.IGNORECASE).strip()
+    else:
+        season_tag = "S01"
+        base_name = series_title.strip()
+
+    ep_str = f"E{ep_num:03d}" if ep_num >= 100 else f"E{ep_num:02d}"
+    return f"{base_name} {season_tag} {ep_str}"
+
 
 def get_ytdlp_playlist(series_url: str, series_title: str):
     episodes = []
@@ -73,8 +84,8 @@ def get_ytdlp_playlist(series_url: str, series_title: str):
         print(f"yt-dlp playlist error: {e}")
     return episodes
 
+
 async def detect_and_fetch_episodes(context, page_url: str, series_title: str):
-    """يكتشف تلقائياً إذا كانت الصفحة تحتوي على حلقات مسلسل من أي موقع ويسحبها مرتبة"""
     if any(d in page_url.lower() for d in ["youtube.com", "youtu.be", "dailymotion.com"]) and "list=" in page_url.lower():
         eps = get_ytdlp_playlist(page_url, series_title)
         if eps:
@@ -91,7 +102,6 @@ async def detect_and_fetch_episodes(context, page_url: str, series_title: str):
         soup = BeautifulSoup(html, "html.parser")
         seen_urls = set()
         raw_items = []
-
         ignore_words = ["جميع الحلقات", "أحدث الحلقات", "اخر الحلقات", "حلقات اليوم", "المزيد"]
 
         for a in soup.find_all("a", href=True):
@@ -114,7 +124,6 @@ async def detect_and_fetch_episodes(context, page_url: str, series_title: str):
                 seen_urls.add(href)
                 raw_items.append({"text": text, "url": href})
 
-        # إذا كان الرابط رابط مسلسل صريح أو وجدنا 3 حلقات أو أكثر في الصفحة
         if is_series_url_by_pattern(page_url) or len(raw_items) >= 3:
             for idx, item in enumerate(raw_items, start=1):
                 ep_num = extract_episode_number(item["text"] + " " + item["url"], idx)
@@ -123,7 +132,6 @@ async def detect_and_fetch_episodes(context, page_url: str, series_title: str):
                     "title": format_episode_title(series_title, ep_num),
                     "url": item["url"]
                 })
-            # ترتيب الحلقات تصاعدياً من الحلقة 1 للأخيرة
             episodes.sort(key=lambda x: x["ep_num"])
 
     except Exception as e:
@@ -133,6 +141,7 @@ async def detect_and_fetch_episodes(context, page_url: str, series_title: str):
 
     return episodes
 
+
 def is_valid_video_url(url: str) -> bool:
     u = url.lower()
     ad_domains = ["google", "doubleclick", "facebook", "analytics", "adsystem", "ads", "popads", "exoclick"]
@@ -140,13 +149,13 @@ def is_valid_video_url(url: str) -> bool:
         return False
     return any(ext in u for ext in [".m3u8", ".mp4", "master.txt", "/manifest"])
 
+
 async def extract_single_episode(semaphore, context, row):
     async with semaphore:
         item_id = row["id"]
         title = (row.get("title") or "بدون عنوان").strip()
         source_url = (row.get("source_url") or "").strip()
 
-        # 1. المحاولة السريعة عبر yt-dlp
         try:
             cmd = [
                 "yt-dlp", "--no-warnings", "--no-playlist",
@@ -169,7 +178,6 @@ async def extract_single_episode(semaphore, context, row):
         except Exception:
             pass
 
-        # 2. المتصفح الشامل لتخطي صفحات المشاهدة وصيد الفيديو من أي مشغل
         found_urls = []
         page = await context.new_page()
         try:
@@ -181,7 +189,6 @@ async def extract_single_episode(semaphore, context, row):
             await page.goto(source_url, wait_until="domcontentloaded", timeout=45000)
             await page.wait_for_timeout(2500)
 
-            # البحث عن زر أو رابط "مشاهدة / شاهد / سيرفرات" الشائع في كل المواقع العربية
             watch_url = await page.evaluate("""() => {
                 const keywords = ['مشاهدة', 'شاهد', 'سيرفر', 'watch', '?post='];
                 const links = Array.from(document.querySelectorAll('a'));
@@ -212,7 +219,6 @@ async def extract_single_episode(semaphore, context, row):
                     except Exception:
                         pass
 
-            # النقر في منتصف الشاشة وداخل جميع الإطارات (iframes) لتشغيل الفيديو
             try:
                 await page.mouse.click(640, 360)
                 await page.wait_for_timeout(2000)
@@ -248,3 +254,16 @@ async def extract_single_episode(semaphore, context, row):
                 timeout=15
             )
             if patch_resp.status_code in (200, 204):
+                print(f"Done (Browser): {title}")
+                return item_id, extracted
+        else:
+            print(f"No stream found for: {title}")
+        return item_id, ""
+
+
+async def main_async():
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        print("Missing SUPABASE_URL or SUPABASE_KEY")
+        return
+
+    ensure_dependencies()
