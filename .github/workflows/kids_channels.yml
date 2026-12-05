@@ -1,0 +1,97 @@
+name: Build Arabic Kids Channels Only
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */12 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Arabic Kids Playlist
+        run: |
+          python3 - << 'EOF'
+          import urllib.request, re
+
+          def fetch(url):
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                  return urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore").splitlines()
+              except Exception:
+                  return []
+
+          ara_lines = fetch("https://iptv-org." + "github.io/iptv/languages/ara.m3u")
+
+          kids_keywords = [
+              "kids", "cartoon", "spacetoon", "toyor", "toyoor", "majid", "baraem",
+              "jeem", "karameesh", "wanasah", "masha", "mbc3", "mbc 3", "disney",
+              "cn ", "cartoon network", "baby", "junior", "taha", "hodhod", "semsem",
+              "noon", "أطفال", "اطفال", "كرتون", "سبيستون", "طيور", "ماجد",
+              "براعم", "جيم", "كراميش", "وناسة", "ماشا", "سمسم", "نون"
+          ]
+
+          translations = {
+              "Wanasah": "وناسة", "Masha and the Bear": "ماشا والدب", "Masha": "ماشا والدب",
+              "Spacetoon": "سبيستون", "Toyor Al Janah": "طيور الجنة", "Toyor Baby": "طيور بيبي",
+              "Majid": "ماجد", "Baraem": "براعم", "Jeem": "جيم", "Karameesh": "كراميش",
+              "MBC3": "إم بي سي 3", "MBC 3": "إم بي سي 3", "Cartoon Network": "كرتون نتورك",
+              "Arabic": "بالعربية", "Kids": "أطفال"
+          }
+
+          def to_arabic(name):
+              clean = re.sub(r"\s*[\(\[].*?[\)\]]", "", name).strip()
+              for eng, arb in translations.items():
+                  clean = re.sub(r"\b" + re.escape(eng) + r"\b", arb, clean, flags=re.IGNORECASE)
+              return clean
+
+          top_priority = []
+          other_arabic_kids = []
+          seen_urls = set()
+
+          for i in range(len(ara_lines) - 1):
+              if ara_lines[i].startswith("#EXTINF") and ara_lines[i+1].startswith("http"):
+                  info = ara_lines[i]
+                  stream = ara_lines[i+1].strip()
+                  raw_name = info.split(",")[-1].strip()
+                  check = (info + " " + raw_name).lower()
+
+                  if any(k in check for k in kids_keywords):
+                      if stream in seen_urls:
+                          continue
+                      seen_urls.add(stream)
+                      ar_name = to_arabic(raw_name)
+                      logo = re.search(r'tvg-logo="([^"]*)"', info)
+                      logo_url = logo.group(1) if logo else ""
+                      entry = f'#EXTINF:-1 tvg-logo="{logo_url}" group-title="أطفال",{ar_name}'
+
+                      if "وناسة" in ar_name or "ماشا" in ar_name or "wanasah" in check or "masha" in check:
+                          top_priority.append((ar_name, entry, stream))
+                      else:
+                          other_arabic_kids.append((ar_name, entry, stream))
+
+          top_priority.sort(key=lambda x: x[0])
+          other_arabic_kids.sort(key=lambda x: x[0])
+
+          out = ["#EXTM3U"]
+          for _, eline, st in (top_priority + other_arabic_kids):
+              out.append(eline)
+              out.append(st)
+
+          with open("arabic_kids.m3u", "w", encoding="utf-8") as f:
+              f.write("\n".join(out) + "\n")
+          print(f"Arabic Kids Built: {len(top_priority) + len(other_arabic_kids)} channels")
+          EOF
+
+      - name: Commit file
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add arabic_kids.m3u
+          git commit -m "Build Arabic kids playlist" || exit 0
+          git push
