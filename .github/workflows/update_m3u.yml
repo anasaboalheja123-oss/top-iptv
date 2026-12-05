@@ -19,9 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Master M3U with Arabic First in Every Category
+      - name: Build Master M3U with Arabic First
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           import urllib.request, re, os
 
           with open("sources.txt", "r", encoding="utf-8") as f:
@@ -75,16 +75,16 @@ jobs:
                       seen_urls.add(stream)
 
                       raw_name = info.split(",")[-1].strip()
-                      logo_m = re.search(r"tvg-logo=\"([^\"]*)\"", info)
+                      logo_m = re.search(r'tvg-logo="([^"]*)"', info)
                       logo = logo_m.group(1) if logo_m else ""
 
                       if is_vod:
-                          grp_m = re.search(r"group-title=\"([^\"]*)\"", info)
+                          grp_m = re.search(r'group-title="([^"]*)"', info)
                           final_group = grp_m.group(1) if grp_m else "مسلسلات عربية"
                       else:
                           final_group = cat_name
 
-                      entry_line = f"#EXTINF:-1 tvg-logo=\"{logo}\" group-title=\"{final_group}\",{raw_name}"
+                      entry_line = f'#EXTINF:-1 tvg-logo="{logo}" group-title="{final_group}",{raw_name}'
                       if is_arabic_channel(info, raw_name):
                           cat_arabic.append(entry_line)
                           cat_arabic.append(stream)
@@ -98,7 +98,7 @@ jobs:
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(master) + "\n")
           print(f"Total entries sorted Arabic-first: {(len(master)-1)//2}")
-          '
+          EOF
 
       - name: Commit Master M3U
         run: |
