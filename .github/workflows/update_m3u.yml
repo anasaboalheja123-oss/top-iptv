@@ -33,7 +33,7 @@ jobs:
               cat_name, url = [x.strip() for x in src_line.split("|", 1)]
               is_vod = cat_name.upper().startswith("VOD")
 
-                           if cat_name.upper() == "VOD" and os.path.exists("vod.m3u"):
+              if cat_name.upper() == "VOD" and os.path.exists("vod.m3u"):
                   with open("vod.m3u", "r", encoding="utf-8") as vf:
                       lines = vf.read().splitlines()
               elif cat_name.upper() == "VOD_PUBLIC" and os.path.exists("public_vod.m3u"):
