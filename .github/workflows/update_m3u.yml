@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Master M3U Sorted Arabic First (A-Z)
+      - name: Build Master M3U with Arabic Translation & A-Z Sort
         run: |
           python3 - << 'EOF'
           import urllib.request, re, os
@@ -30,7 +30,6 @@ jobs:
           master = ["#EXTM3U"]
           seen_urls = set()
 
-          # التعرف على أي قناة عربية سواء بحروف عربية أو إنجليزية أو رمز الدولة في الرابط/المعرف
           arab_codes = [
               ".sa", ".eg", ".ae", ".jo", ".ps", ".lb", ".sy", ".kw", ".qa",
               ".bh", ".om", ".iq", ".ye", ".sd", ".ly", ".tn", ".dz", ".ma", ".mr"
@@ -43,8 +42,36 @@ jobs:
               "jadeed", "spacetoon", "toyoor", "majid", "baraem", "jeem", "karameesh",
               "wanasah", "bein", "alkass", "ssc", "on time", "ontime", "ad sport",
               "quest arabia", "nat geo abu dhabi", "maqdis", "aqsa", "watan", "raya",
-              "osn", "art ", "zeh", "zee alwan", "zee aflam", "panoramic", "shahid", "weyyak"
+              "osn", "art ", "zee alwan", "zee aflam", "panoramic", "shahid", "weyyak"
           ]
+
+          # قاموس تعريب أشهر القنوات العربية لتظهر بالحروف العربية وتُرتب من أ إلى ي
+          ar_dict = {
+              "Al Jazeera": "الجزيرة", "Al Arabiya": "العربية", "Al Hadath": "الحدث",
+              "Sky News Arabia": "سكاي نيوز عربية", "Asharq": "الشرق", "Roya": "رؤيا",
+              "Jordan": "الأردن", "Palestine": "فلسطين", "Al Aqsa": "الأقصى",
+              "Syria": "سوريا", "Dubai": "دبي", "Abu Dhabi": "أبوظبي", "Sharjah": "الشارقة",
+              "Kuwait": "الكويت", "Qatar": "قطر", "Bahrain": "البحرين", "Oman": "عمان",
+              "Saudi": "السعودية", "Al Ekhbariya": "الإخبارية", "Egypt": "مصر",
+              "Maspero Zaman": "ماسبيرو زمان", "Al Nahar": "النهار", "Sada El Balad": "صدى البلد",
+              "Rotana": "روتانا", "Cinema": "سينما", "Classic": "كلاسيك", "Drama": "دراما",
+              "Comedy": "كوميديا", "Series": "مسلسلات", "Shahid": "شاهد", "Weyyak": "وياك",
+              "Samira TV": "سميرة تي في", "Fatafeat": "فتافيت", "Sofra": "سفرة",
+              "Spacetoon": "سبيستون", "Toyor Al Janah": "طيور الجنة", "Majid": "ماجد",
+              "Baraem": "براعم", "Jeem": "جيم", "Karameesh": "كراميش", "Wanasah": "وناسة",
+              "beIN Sports": "بي إن سبورت", "Alkass": "الكأس", "AD Sports": "أبوظبي الرياضية",
+              "Dubai Sports": "دبي الرياضية", "On Time Sports": "أون تايم سبورت",
+              "Nat Geo Abu Dhabi": "ناشونال جيوغرافيك أبوظبي", "Quest Arabiya": "كويست عربية",
+              "Zee Alwan": "زي ألوان", "Zee Aflam": "زي أفلام", "Maraya": "مرايا",
+              "Bab Al Hara": "باب الحارة", "Al Hayba": "الهيبة", "News": "أخبار",
+              "Kids": "أطفال", "Sport": "رياضة", "Sports": "رياضة", "Plus": "بلس", "Mubasher": "مباشر"
+          }
+
+          def translate_to_arabic(name):
+              clean = re.sub(r"\s*[\(\[].*?[\)\]]", "", name).strip()
+              for eng, arb in ar_dict.items():
+                  clean = re.sub(r"\b" + re.escape(eng) + r"\b", arb, clean, flags=re.IGNORECASE)
+              return clean
 
           def is_arabic_channel(info, name, stream):
               if re.search(r"[\u0600-\u06FF]", name):
@@ -92,13 +119,15 @@ jobs:
                       else:
                           final_group = cat_name
 
-                      entry_line = f'#EXTINF:-1 tvg-logo="{logo}" group-title="{final_group}",{raw_name}'
                       if is_arabic_channel(info, raw_name, stream):
-                          cat_arabic.append((raw_name.lower(), entry_line, stream))
+                          display_name = translate_to_arabic(raw_name) if not is_vod else raw_name
+                          entry_line = f'#EXTINF:-1 tvg-logo="{logo}" group-title="{final_group}",{display_name}'
+                          cat_arabic.append((display_name.lower(), entry_line, stream))
                       else:
-                          cat_foreign.append((raw_name.lower(), entry_line, stream))
+                          clean_foreign = re.sub(r"\s*[\(\[].*?[\)\]]", "", raw_name).strip() if not is_vod else raw_name
+                          entry_line = f'#EXTINF:-1 tvg-logo="{logo}" group-title="{final_group}",{clean_foreign}'
+                          cat_foreign.append((clean_foreign.lower(), entry_line, stream))
 
-              # ترتيب أبجدي داخل القسم العربي أولاً ثم القسم الأجنبي (إلا في VOD للحفاظ على ترتيب الحلقات)
               if not is_vod:
                   cat_arabic.sort(key=lambda x: x[0])
                   cat_foreign.sort(key=lambda x: x[0])
@@ -112,7 +141,7 @@ jobs:
 
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(master) + "\n")
-          print(f"Total entries sorted Arabic-first A-Z: {(len(master)-1)//2}")
+          print(f"Total entries translated & sorted Arabic-first: {(len(master)-1)//2}")
           EOF
 
       - name: Commit Master M3U
@@ -120,5 +149,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add all_in_one.m3u
-          git commit -m "Sort Arabic channels first A-Z in all categories" || exit 0
+          git commit -m "Translate Arabic channels and sort A-Z first" || exit 0
           git push
