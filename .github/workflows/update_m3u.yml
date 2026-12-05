@@ -31,9 +31,9 @@ jobs:
 
           for src_line in sources:
               cat_name, url = [x.strip() for x in src_line.split("|", 1)]
-              is_vod = (cat_name.upper() == "VOD")
+              is_vod = cat_name.upper().startswith("VOD")
 
-              if is_vod and os.path.exists("vod.m3u"):
+              if cat_name.upper () == "VOD" and os.path.exists("vod.m3u"):
                   with open("vod.m3u", "r", encoding="utf-8") as vf:
                       lines = vf.read().splitlines()
               else:
