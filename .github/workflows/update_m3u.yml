@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Master M3U with Arabic First
+      - name: Build Master M3U Sorted Arabic First (A-Z)
         run: |
           python3 - << 'EOF'
           import urllib.request, re, os
@@ -30,20 +30,28 @@ jobs:
           master = ["#EXTM3U"]
           seen_urls = set()
 
+          # التعرف على أي قناة عربية سواء بحروف عربية أو إنجليزية أو رمز الدولة في الرابط/المعرف
+          arab_codes = [
+              ".sa", ".eg", ".ae", ".jo", ".ps", ".lb", ".sy", ".kw", ".qa",
+              ".bh", ".om", ".iq", ".ye", ".sd", ".ly", ".tn", ".dz", ".ma", ".mr"
+          ]
           arabic_hints = [
-              "arab", "ara", "mbc", "rotana", "samira", "fatafeat", "cbc", "dmc",
-              "al jazeera", "alarabiya", "sky news arabia", "asharq", "roya", "jordan",
-              "palestine", "syria", "dubai", "abu dhabi", "sharjah", "kuwait", "qatar",
-              "bahrain", "oman", "saudi", "egypt", "maspero", "nile", "nahar", "sada",
-              "lbc", "mtv", "jadeed", "spacetoon", "toyoor", "majid", "baraem", "jeem",
-              "karameesh", "wanasah", "bein", "alkass", "ssc", "on time", "ad sport",
-              "dubai sport", "quest arabia", "nat geo abu dhabi", "maqdis", "aqsa"
+              "arab", "ara", "mena", "mbc", "rotana", "samira", "fatafeat", "cbc", "dmc",
+              "jazeera", "alarabiya", "asharq", "roya", "jordan", "palestine", "syria",
+              "dubai", "abu dhabi", "sharjah", "kuwait", "qatar", "bahrain", "oman",
+              "saudi", "egypt", "maspero", "nile", "nahar", "sada", "lbc", "mtv",
+              "jadeed", "spacetoon", "toyoor", "majid", "baraem", "jeem", "karameesh",
+              "wanasah", "bein", "alkass", "ssc", "on time", "ontime", "ad sport",
+              "quest arabia", "nat geo abu dhabi", "maqdis", "aqsa", "watan", "raya",
+              "osn", "art ", "zeh", "zee alwan", "zee aflam", "panoramic", "shahid", "weyyak"
           ]
 
-          def is_arabic_channel(info, name):
+          def is_arabic_channel(info, name, stream):
               if re.search(r"[\u0600-\u06FF]", name):
                   return True
-              text = (info + " " + name).lower()
+              text = (info + " " + name + " " + stream).lower()
+              if any(code in text for code in arab_codes):
+                  return True
               return any(h in text for h in arabic_hints)
 
           for src_line in sources:
@@ -85,19 +93,26 @@ jobs:
                           final_group = cat_name
 
                       entry_line = f'#EXTINF:-1 tvg-logo="{logo}" group-title="{final_group}",{raw_name}'
-                      if is_arabic_channel(info, raw_name):
-                          cat_arabic.append(entry_line)
-                          cat_arabic.append(stream)
+                      if is_arabic_channel(info, raw_name, stream):
+                          cat_arabic.append((raw_name.lower(), entry_line, stream))
                       else:
-                          cat_foreign.append(entry_line)
-                          cat_foreign.append(stream)
+                          cat_foreign.append((raw_name.lower(), entry_line, stream))
 
-              master.extend(cat_arabic)
-              master.extend(cat_foreign)
+              # ترتيب أبجدي داخل القسم العربي أولاً ثم القسم الأجنبي (إلا في VOD للحفاظ على ترتيب الحلقات)
+              if not is_vod:
+                  cat_arabic.sort(key=lambda x: x[0])
+                  cat_foreign.sort(key=lambda x: x[0])
+
+              for _, eline, st in cat_arabic:
+                  master.append(eline)
+                  master.append(st)
+              for _, eline, st in cat_foreign:
+                  master.append(eline)
+                  master.append(st)
 
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(master) + "\n")
-          print(f"Total entries sorted Arabic-first: {(len(master)-1)//2}")
+          print(f"Total entries sorted Arabic-first A-Z: {(len(master)-1)//2}")
           EOF
 
       - name: Commit Master M3U
@@ -105,5 +120,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add all_in_one.m3u
-          git commit -m "Sort Arabic channels first in all categories" || exit 0
+          git commit -m "Sort Arabic channels first A-Z in all categories" || exit 0
           git push
