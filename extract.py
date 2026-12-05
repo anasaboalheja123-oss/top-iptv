@@ -3,14 +3,13 @@ import os
 import re
 import subprocess
 import sys
-from urllib.parse import urljoin
 import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
-MAX_EPISODES_PER_RUN = 5
-CONCURRENT_TABS = 5
+MAX_EPISODES_PER_RUN = 3
+CONCURRENT_TABS = 3
 
 HEADERS = {
     "apikey": SUPABASE_KEY,
@@ -19,7 +18,7 @@ HEADERS = {
     "Prefer": "return=representation"
 }
 
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
 def ensure_dependencies():
     try:
@@ -44,23 +43,34 @@ def format_episode_title(series_title: str, raw_text: str, fallback_num: int) ->
         ep_num = int(nums[-1]) if nums else fallback_num
     return f"{series_title} S01 E{ep_num:02d}"
 
+async def new_stealth_page(context):
+    page = await context.new_page()
+    await page.add_init_script("""
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    """)
+    return page
+
 async def get_episodes_from_series(context, series_url: str, series_title: str):
     from bs4 import BeautifulSoup
     episodes = []
-    page = await context.new_page()
+    page = await new_stealth_page(context)
     try:
-        await page.goto(series_url, wait_until="domcontentloaded", timeout=45000)
-        await page.wait_for_timeout(4000)
-        html = await page.content()
+        await page.goto(series_url, wait_until="domcontentloaded", timeout=60000)
+        # الانتظار حتى تتجاوز الصفحة فحص الحماية وتظهر روابط الحلقات
+        try:
+            await page.wait_for_selector("a[href*='/episodes/']", timeout=15000)
+        except Exception:
+            await page.wait_for_timeout(8000)
 
+        html = await page.content()
         soup = BeautifulSoup(html, "html.parser")
         seen_urls = set()
         raw_list = []
         for a in soup.find_all("a", href=True):
-            href = urljoin(series_url, a["href"].strip())
+            href = a["href"].strip()
             text = a.get_text(" ", strip=True)
             if ("/episodes/" in href or "حلقة" in text or "الحلقة" in text) and href.startswith("http"):
-                if href.rstrip("/") != series_url.rstrip("/") and href not in seen_urls:
+                if href != series_url and href not in seen_urls:
                     seen_urls.add(href)
                     raw_list.append({"raw_text": text, "url": href})
 
@@ -81,7 +91,7 @@ async def extract_single_episode(semaphore, context, row):
         source_url = (row.get("source_url") or "").strip()
 
         found_urls = []
-        page = await context.new_page()
+        page = await new_stealth_page(context)
         try:
             def handle_request(request):
                 url = request.url
@@ -90,8 +100,8 @@ async def extract_single_episode(semaphore, context, row):
                         found_urls.append(url)
 
             page.on("request", handle_request)
-            await page.goto(source_url, wait_until="domcontentloaded", timeout=45000)
-            await page.wait_for_timeout(2500)
+            await page.goto(source_url, wait_until="domcontentloaded", timeout=60000)
+            await page.wait_for_timeout(5000)
 
             watch_url = await page.evaluate("""() => {
                 const links = Array.from(document.querySelectorAll('a'));
@@ -108,14 +118,14 @@ async def extract_single_episode(semaphore, context, row):
             }""")
 
             if watch_url and watch_url != source_url:
-                await page.goto(watch_url, wait_until="domcontentloaded", timeout=45000)
-                await page.wait_for_timeout(3000)
+                await page.goto(watch_url, wait_until="domcontentloaded", timeout=60000)
+                await page.wait_for_timeout(4000)
             else:
                 try:
                     btn = page.locator("text=مشاهدة").first
                     if await btn.count() > 0:
                         await btn.click(timeout=3000)
-                        await page.wait_for_timeout(3500)
+                        await page.wait_for_timeout(4000)
                 except Exception:
                     pass
 
@@ -175,8 +185,19 @@ async def main_async():
     existing_map = {(r.get("source_url") or "").strip(): r for r in rows}
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-        context = await browser.new_context(user_agent=USER_AGENT)
+        browser = await p.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-blink-features=AutomationControlled"
+            ]
+        )
+        context = await browser.new_context(
+            user_agent=USER_AGENT,
+            viewport={"width": 1280, "height": 720},
+            locale="ar-SA"
+        )
 
         for row in rows:
             source_url = (row.get("source_url") or "").strip()
@@ -187,7 +208,7 @@ async def main_async():
 
                 print(f"Fetching episodes for series: {series_title}")
                 episodes = await get_episodes_from_series(context, source_url, series_title)
-                print(f"Found {len(episodes)} episodes on page.")
+                print(f"Found {len(episodes)} episodes.")
 
                 added_count = 0
                 for ep in episodes:
@@ -203,11 +224,8 @@ async def main_async():
                         if ins.status_code in (200, 201):
                             existing_map[ep["url"]] = new_row
                             added_count += 1
-                            print(f"Inserted: {ep['title']}")
                             if added_count >= MAX_EPISODES_PER_RUN:
                                 break
-                        else:
-                            print(f"Insert failed ({ins.status_code}): {ins.text}")
 
         resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
         rows = resp.json()
@@ -239,9 +257,3 @@ async def main_async():
         source_url = (row.get("source_url") or "").strip()
         stream_url = (row.get("stream_url") or "").strip()
 
-        if not source_url or is_series_page(source_url):
-            continue
-
-        final_link = stream_url if stream_url else source_url
-        if final_link:
-            m3u_lines.append(f'#EXTINF:-1 tvg-logo="{logo_url}" group-title="{group_title}",{title}')
