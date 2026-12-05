@@ -52,6 +52,17 @@ jobs:
                       seen_urls.add(stream)
 
                       raw_name = info.split(",")[-1].strip()
+                      blocked = [
+                          "shia", "hussein", "karbala", "imam", "ahlulbayt", "manar",
+                          "mayadeen", "forat", "anwar", "fadak", "hodhod", "kauthar",
+                          "كربلاء", "الحسين", "أهل البيت", "المنار", "الميادين", "الفرات", "الأنوار", "فدك", "الكوثر",
+                          "christian", "jesus", "church", "coptic", "sat-7", "sat7", "aghapy", "ctv", "me sat",
+                          "al-hayat", "hayat tv", "miracle", "alfady", "nour sat", "noursat", "tele lumiere",
+                          "المسيح", "الكنيسة", "القبطية", "أغابي", "سات 7", "نور سات", "تيلي لومير", "الحياة المسيحية"
+                      ]
+                      if any(b in (info + " " + raw_name).lower() for b in blocked):
+                          continue
+
                       logo_m = re.search(r"tvg-logo=\"([^\"]*)\"", info)
                       logo = logo_m.group(1) if logo_m else ""
 
