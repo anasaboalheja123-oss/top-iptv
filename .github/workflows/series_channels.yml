@@ -27,7 +27,8 @@ jobs:
                   return []
 
           ara_lines = fetch("https://iptv-org.github.io/iptv/languages/ara.m3u")
-          series_lines = fetch("https://github.io")
+                    series_lines = fetch("https://iptv-org.github.io/iptv/categories/series.m3u")
+
 
           arabic_series_keywords = [
               "drama", "series", "shahid", "weyyak", "maraya", "bab al hara",
