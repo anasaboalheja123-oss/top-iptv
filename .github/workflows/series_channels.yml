@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Merge All Arabic and Foreign Series Channels
+      - name: Sort Arabic Series First
         run: |
           python3 -c '
           import urllib.request, re
@@ -26,16 +26,15 @@ jobs:
               except Exception:
                   return []
 
-          ara_lines = fetch("https://iptv-org." + "github.io/iptv/languages/ara.m3u")
-          series_lines = fetch("https://iptv-org." + "github.io/iptv/categories/series.m3u")
+          ara_lines = fetch("https://iptv-org.github.io/iptv/languages/ara.m3u")
+          series_lines = fetch("https://github.io")
 
-          # كلمات شاملة لجميع قنوات المسلسلات والدراما العربية
           arabic_series_keywords = [
               "drama", "series", "shahid", "weyyak", "maraya", "bab al hara",
               "nasamat", "hayba", "dayaa", "boqaa", "buqaa", "kebeer", "roya",
               "mbc", "rotana", "zee", "panoramic", "hekayat", "dubai", "abu dhabi",
-              "samira", "cbc", "dmc", "on drama", "al nahar", "sada", "maspero",
-              "alf", "lbc", "mtv", "jadeed", "syria", "jordan", "art", "osn", "comedy"
+              "cbc", "dmc", "on drama", "nahar", "sada", "maspero", "lbc", "mtv",
+              "jadeed", "syria", "jordan", "comedy", "مسلسل", "دراما"
           ]
 
           translations = {
@@ -56,7 +55,6 @@ jobs:
               "MBC": "إم بي سي",
               "Roya": "رؤيا",
               "Zee Alwan": "زي ألوان",
-              "Zee Aflam": "زي أفلام",
               "Hekayat": "حكايات",
               "Classic": "كلاسيك",
               "Dubai": "دبي",
@@ -79,7 +77,7 @@ jobs:
           foreign_list = []
           seen_urls = set()
 
-          # 1. سحب كل قنوات المسلسلات والدراما العربية وتعريبها
+          # 1. جمع كل قنوات المسلسلات العربية ووضعها في المقدمة أولاً
           for i in range(len(ara_lines) - 1):
               if ara_lines[i].startswith("#EXTINF") and ara_lines[i+1].startswith("http"):
                   info = ara_lines[i]
@@ -96,7 +94,7 @@ jobs:
                       arabic_list.append(f"#EXTINF:-1 tvg-logo=\"{logo_url}\" group-title=\"قنوات مسلسلات\",{ar_name}")
                       arabic_list.append(stream)
 
-          # 2. إضافة قنوات المسلسلات الأجنبية بأسمائها
+          # 2. إضافة قنوات المسلسلات الأجنبية بعد القنوات العربية
           for i in range(len(series_lines) - 1):
               if series_lines[i].startswith("#EXTINF") and series_lines[i+1].startswith("http"):
                   info = series_lines[i]
@@ -113,7 +111,7 @@ jobs:
           out = ["#EXTM3U"] + arabic_list + foreign_list
           with open("mixed_series.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(out) + "\n")
-          print(f"Arabic Series Channels: {len(arabic_list)//2}, Foreign: {len(foreign_list)//2}")
+          print(f"Arabic Series First: {len(arabic_list)//2} channels, Foreign After: {len(foreign_list)//2}")
           '
 
       - name: Commit file
@@ -121,5 +119,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add mixed_series.m3u
-          git commit -m "Expand Arabic series channels" || exit 0
+          git commit -m "Sort Arabic series channels before foreign" || exit 0
           git push
