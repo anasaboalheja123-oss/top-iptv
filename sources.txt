@@ -13,4 +13,5 @@ VOD|https://raw.githubusercontent.com/anasaboalheja123-oss/top-iptv/main/vod.m3u
 أطفال|https://iptv-org.github.io/iptv/categories/kids.m3u
 وثائقيات|https://iptv-org.github.io/iptv/categories/documentary.m3u
 VOD|https://raw.githubusercontent.com/anasaboalheja123-oss/top-iptv/main/vod.m3u
+قنوات مسلسلات|https://iptv-org.github.io/iptv/categories/series.m3u
 
