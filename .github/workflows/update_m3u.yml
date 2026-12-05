@@ -1,79 +1,78 @@
-name: Update M3U Playlist
+name: Update Master Playlist
 
 on:
+  workflow_dispatch:
   push:
     paths:
-      - 'sources.txt'
       - 'vod.m3u'
-      - 'archive_sources.txt'
-  workflow_dispatch:
+      - 'sources.txt'
   schedule:
-    - cron: '0 */12 * * *'
+    - cron: '0 */6 * * *'
 
 permissions:
   contents: write
 
 jobs:
-  build-m3u:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Merge M3U and Archive.org
+      - name: Build Clean Master M3U
         run: |
           python3 -c '
-          import urllib.request, urllib.parse, json, re, os
-          out = ["#EXTM3U"]
-          headers = {"User-Agent": "Mozilla/5.0"}
+          import urllib.request, re, os
 
-          if os.path.exists("sources.txt"):
-              with open("sources.txt", "r", encoding="utf-8") as f:
-                  for entry in [l.strip() for l in f if "|" in l and "http" in l]:
-                      cat, u = [x.strip() for x in entry.split("|", 1)]
-                      try:
-                          req = urllib.request.Request(u, headers=headers)
-                          text = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore")
-                          for line in text.splitlines():
-                              line = line.strip()
-                              if line.startswith("#EXTINF"):
-                                  if cat != "VOD":
-                                      if "group-title=\"" in line:
-                                          line = re.sub(r"group-title=\"[^\"]*\"", f"group-title=\"{cat}\"", line)
-                                      else:
-                                          line = line.replace("#EXTINF:-1", f"#EXTINF:-1 group-title=\"{cat}\"", 1)
-                                  out.append(line)
-                              elif line.startswith("http"):
-                                  out.append(line)
-                      except Exception as e:
-                          print("Skipped:", u, e)
+          with open("sources.txt", "r", encoding="utf-8") as f:
+              sources = [line.strip() for line in f if "|" in line and not line.startswith("#")]
 
-          if os.path.exists("archive_sources.txt"):
-              with open("archive_sources.txt", "r", encoding="utf-8") as f:
-                  for entry in [l.strip() for l in f if "|" in l and "/details/" in l]:
-                      cat, u = [x.strip() for x in entry.split("|", 1)]
-                      item_id = u.split("/details/")[1].split("/")[0].split("?")[0]
-                      try:
-                          base = "https://archive" + ".org"
-                          meta_url = f"{base}/metadata/{item_id}"
-                          data = json.loads(urllib.request.urlopen(urllib.request.Request(meta_url, headers=headers), timeout=25).read().decode("utf-8"))
-                          poster = f"{base}/services/img/{item_id}"
-                          mp4s = sorted([file["name"] for file in data.get("files", []) if file.get("name", "").lower().endswith(".mp4")])
-                          for fname in mp4s:
-                              title = fname.rsplit(".", 1)[0].replace("_", " ")
-                              encoded = urllib.parse.quote(fname)
-                              out.append(f"#EXTINF:-1 tvg-logo=\"{poster}\" group-title=\"{cat}\",{title}")
-                              out.append(f"{base}/download/{item_id}/{encoded}")
-                      except Exception as e:
-                          print("Archive error:", item_id, e)
+          master = ["#EXTM3U"]
+          seen_urls = set()
+
+          for src_line in sources:
+              cat_name, url = [x.strip() for x in src_line.split("|", 1)]
+              is_vod = (cat_name.upper() == "VOD")
+
+              if is_vod and os.path.exists("vod.m3u"):
+                  with open("vod.m3u", "r", encoding="utf-8") as vf:
+                      lines = vf.read().splitlines()
+              else:
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                      lines = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore").splitlines()
+                  except Exception:
+                      continue
+
+              for i in range(len(lines) - 1):
+                  if lines[i].startswith("#EXTINF") and lines[i+1].startswith("http"):
+                      info = lines[i]
+                      stream = lines[i+1].strip()
+                      if stream in seen_urls:
+                          continue
+                      seen_urls.add(stream)
+
+                      raw_name = info.split(",")[-1].strip()
+                      logo_m = re.search(r"tvg-logo=\"([^\"]*)\"", info)
+                      logo = logo_m.group(1) if logo_m else ""
+
+                      if is_vod:
+                          grp_m = re.search(r"group-title=\"([^\"]*)\"", info)
+                          final_group = grp_m.group(1) if grp_m else "مسلسلات عربية"
+                      else:
+                          final_group = cat_name
+
+                      master.append(f"#EXTINF:-1 tvg-logo=\"{logo}\" group-title=\"{final_group}\",{raw_name}")
+                      master.append(stream)
 
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
-              f.write("\n".join(out))
+              f.write("\n".join(master) + "\n")
+          print(f"Total clean entries: {(len(master)-1)//2}")
           '
 
-      - name: Commit and Push
+      - name: Commit Master M3U
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "actions@github.local"
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
           git add all_in_one.m3u
           git commit -m "Update categorized playlist" || exit 0
           git push
