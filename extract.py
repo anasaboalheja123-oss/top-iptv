@@ -3,13 +3,14 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import urljoin
 import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
-MAX_EPISODES_PER_RUN = 1
-CONCURRENT_TABS = 3
+MAX_EPISODES_PER_RUN = 5
+CONCURRENT_TABS = 5
 
 HEADERS = {
     "apikey": SUPABASE_KEY,
@@ -49,17 +50,17 @@ async def get_episodes_from_series(context, series_url: str, series_title: str):
     page = await context.new_page()
     try:
         await page.goto(series_url, wait_until="domcontentloaded", timeout=45000)
-        await page.wait_for_timeout(3000)
+        await page.wait_for_timeout(4000)
         html = await page.content()
 
         soup = BeautifulSoup(html, "html.parser")
         seen_urls = set()
         raw_list = []
         for a in soup.find_all("a", href=True):
-            href = a["href"].strip()
+            href = urljoin(series_url, a["href"].strip())
             text = a.get_text(" ", strip=True)
             if ("/episodes/" in href or "حلقة" in text or "الحلقة" in text) and href.startswith("http"):
-                if href != series_url and href not in seen_urls:
+                if href.rstrip("/") != series_url.rstrip("/") and href not in seen_urls:
                     seen_urls.add(href)
                     raw_list.append({"raw_text": text, "url": href})
 
@@ -186,20 +187,11 @@ async def main_async():
 
                 print(f"Fetching episodes for series: {series_title}")
                 episodes = await get_episodes_from_series(context, source_url, series_title)
-                print(f"Found {len(episodes)} episodes.")
+                print(f"Found {len(episodes)} episodes on page.")
 
                 added_count = 0
                 for ep in episodes:
-                    if ep["url"] in existing_map:
-                        old_row = existing_map[ep["url"]]
-                        if old_row.get("title") != ep["title"]:
-                            requests.patch(
-                                f"{SUPABASE_URL}/rest/v1/vod_items?id=eq.{old_row['id']}",
-                                headers=HEADERS,
-                                json={"title": ep["title"]},
-                                timeout=10
-                            )
-                    else:
+                    if ep["url"] not in existing_map:
                         new_row = {
                             "title": ep["title"],
                             "group_title": group_title,
@@ -211,8 +203,11 @@ async def main_async():
                         if ins.status_code in (200, 201):
                             existing_map[ep["url"]] = new_row
                             added_count += 1
+                            print(f"Inserted: {ep['title']}")
                             if added_count >= MAX_EPISODES_PER_RUN:
                                 break
+                        else:
+                            print(f"Insert failed ({ins.status_code}): {ins.text}")
 
         resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
         rows = resp.json()
@@ -247,3 +242,6 @@ async def main_async():
         if not source_url or is_series_page(source_url):
             continue
 
+        final_link = stream_url if stream_url else source_url
+        if final_link:
+            m3u_lines.append(f'#EXTINF:-1 tvg-logo="{logo_url}" group-title="{group_title}",{title}')
