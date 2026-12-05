@@ -2,8 +2,8 @@ import os
 import subprocess
 import requests
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
 HEADERS = {
     "apikey": SUPABASE_KEY,
@@ -18,15 +18,18 @@ def extract_direct_url(source_url: str) -> str:
             "yt-dlp",
             "--no-warnings",
             "--no-playlist",
+            "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             "-f", "best[ext=mp4]/best",
             "-g",
             source_url
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
         if result.returncode == 0:
             lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("http")]
             if lines:
                 return lines[0]
+        else:
+            print(f"yt-dlp stderr for {source_url}: {result.stderr[:200]}")
     except Exception as e:
         print(f"Error extracting {source_url}: {e}")
     return ""
@@ -37,18 +40,22 @@ def main():
         return
 
     resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
-    resp.raise_for_status()
+    if resp.status_code != 200:
+        print(f"Supabase GET failed ({resp.status_code}): {resp.text}")
+        resp.raise_for_status()
+
     rows = resp.json()
+    print(f"Fetched {len(rows)} rows from vod_items")
 
     m3u_lines = ["#EXTM3U"]
 
     for row in rows:
         item_id = row["id"]
-        title = row.get("title", "بدون عنوان")
-        group_title = row.get("group_title", "أفلام كلاسيكية")
-        logo_url = row.get("logo_url", "")
-        source_url = row.get("source_url", "").strip()
-        stream_url = row.get("stream_url", "").strip()
+        title = (row.get("title") or "بدون عنوان").strip()
+        group_title = (row.get("group_title") or "أفلام كلاسيكية").strip()
+        logo_url = (row.get("logo_url") or "").strip()
+        source_url = (row.get("source_url") or "").strip()
+        stream_url = (row.get("stream_url") or "").strip()
 
         if not source_url:
             continue
@@ -65,9 +72,11 @@ def main():
                 json={"stream_url": extracted},
                 timeout=15
             )
-            patch_resp.raise_for_status()
-            stream_url = extracted
-            print(f"Updated stream_url for: {title}")
+            if patch_resp.status_code not in (200, 204):
+                print(f"Supabase PATCH failed ({patch_resp.status_code}): {patch_resp.text}")
+            else:
+                stream_url = extracted
+                print(f"Updated stream_url for: {title}")
 
         final_link = stream_url if stream_url else source_url
         if final_link:
