@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Clean Master M3U
+      - name: Build Master M3U with Arabic First in Every Category
         run: |
           python3 -c '
           import urllib.request, re, os
@@ -29,6 +29,22 @@ jobs:
 
           master = ["#EXTM3U"]
           seen_urls = set()
+
+          arabic_hints = [
+              "arab", "ara", "mbc", "rotana", "samira", "fatafeat", "cbc", "dmc",
+              "al jazeera", "alarabiya", "sky news arabia", "asharq", "roya", "jordan",
+              "palestine", "syria", "dubai", "abu dhabi", "sharjah", "kuwait", "qatar",
+              "bahrain", "oman", "saudi", "egypt", "maspero", "nile", "nahar", "sada",
+              "lbc", "mtv", "jadeed", "spacetoon", "toyoor", "majid", "baraem", "jeem",
+              "karameesh", "wanasah", "bein", "alkass", "ssc", "on time", "ad sport",
+              "dubai sport", "quest arabia", "nat geo abu dhabi", "maqdis", "aqsa"
+          ]
+
+          def is_arabic_channel(info, name):
+              if re.search(r"[\u0600-\u06FF]", name):
+                  return True
+              text = (info + " " + name).lower()
+              return any(h in text for h in arabic_hints)
 
           for src_line in sources:
               cat_name, url = [x.strip() for x in src_line.split("|", 1)]
@@ -46,6 +62,9 @@ jobs:
                       lines = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", errors="ignore").splitlines()
                   except Exception:
                       continue
+
+              cat_arabic = []
+              cat_foreign = []
 
               for i in range(len(lines) - 1):
                   if lines[i].startswith("#EXTINF") and lines[i+1].startswith("http"):
@@ -65,12 +84,20 @@ jobs:
                       else:
                           final_group = cat_name
 
-                      master.append(f"#EXTINF:-1 tvg-logo=\"{logo}\" group-title=\"{final_group}\",{raw_name}")
-                      master.append(stream)
+                      entry_line = f"#EXTINF:-1 tvg-logo=\"{logo}\" group-title=\"{final_group}\",{raw_name}"
+                      if is_arabic_channel(info, raw_name):
+                          cat_arabic.append(entry_line)
+                          cat_arabic.append(stream)
+                      else:
+                          cat_foreign.append(entry_line)
+                          cat_foreign.append(stream)
+
+              master.extend(cat_arabic)
+              master.extend(cat_foreign)
 
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(master) + "\n")
-          print(f"Total entries: {(len(master)-1)//2}")
+          print(f"Total entries sorted Arabic-first: {(len(master)-1)//2}")
           '
 
       - name: Commit Master M3U
@@ -78,5 +105,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add all_in_one.m3u
-          git commit -m "Update clean master playlist without block" || exit 0
+          git commit -m "Sort Arabic channels first in all categories" || exit 0
           git push
