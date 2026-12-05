@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Master M3U with Arabic Translation & A-Z Sort
+      - name: Build Master M3U with Arabic First in Every Category
         run: |
           python3 - << 'EOF'
           import urllib.request, re, os
@@ -28,7 +28,6 @@ jobs:
               sources = [line.strip() for line in f if "|" in line and not line.startswith("#")]
 
           master = ["#EXTM3U"]
-          seen_urls = set()
 
           arab_codes = [
               ".sa", ".eg", ".ae", ".jo", ".ps", ".lb", ".sy", ".kw", ".qa",
@@ -45,7 +44,6 @@ jobs:
               "osn", "art ", "zee alwan", "zee aflam", "panoramic", "shahid", "weyyak"
           ]
 
-          # قاموس تعريب أشهر القنوات العربية لتظهر بالحروف العربية وتُرتب من أ إلى ي
           ar_dict = {
               "Al Jazeera": "الجزيرة", "Al Arabiya": "العربية", "Al Hadath": "الحدث",
               "Sky News Arabia": "سكاي نيوز عربية", "Asharq": "الشرق", "Roya": "رؤيا",
@@ -100,14 +98,15 @@ jobs:
 
               cat_arabic = []
               cat_foreign = []
+              seen_in_cat = set()
 
               for i in range(len(lines) - 1):
                   if lines[i].startswith("#EXTINF") and lines[i+1].startswith("http"):
                       info = lines[i]
                       stream = lines[i+1].strip()
-                      if stream in seen_urls:
+                      if stream in seen_in_cat:
                           continue
-                      seen_urls.add(stream)
+                      seen_in_cat.add(stream)
 
                       raw_name = info.split(",")[-1].strip()
                       logo_m = re.search(r'tvg-logo="([^"]*)"', info)
@@ -141,7 +140,7 @@ jobs:
 
           with open("all_in_one.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(master) + "\n")
-          print(f"Total entries translated & sorted Arabic-first: {(len(master)-1)//2}")
+          print(f"Total entries: {(len(master)-1)//2}")
           EOF
 
       - name: Commit Master M3U
@@ -149,5 +148,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add all_in_one.m3u
-          git commit -m "Translate Arabic channels and sort A-Z first" || exit 0
+          git commit -m "Allow Arabic channels inside Sports & Series categories" || exit 0
           git push
