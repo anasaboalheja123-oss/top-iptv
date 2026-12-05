@@ -3,12 +3,9 @@ import re
 import subprocess
 import sys
 import requests
-from bs4 import BeautifulSoup
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-
-# الحد الأقصى لعدد الحلقات الجديدة التي يتم سحبها في كل تشغيل (لتجنب انتهاء وقت السيرفر)
 MAX_EPISODES_PER_RUN = 25
 
 HEADERS = {
@@ -18,44 +15,49 @@ HEADERS = {
     "Prefer": "return=representation"
 }
 
-WEB_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-}
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 def ensure_dependencies():
     try:
         import playwright
         import bs4
     except ImportError:
-        print("Installing required libraries...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "playwright", "beautifulsoup4"], check=True)
+        print("Installing playwright and beautifulsoup4...")
+        try:
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "playwright", "beautifulsoup4"], check=True)
+        except Exception:
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages", "playwright", "beautifulsoup4"], check=True)
         subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=True)
 
 def is_series_page(url: str) -> bool:
     return "/tvshows/" in url.lower() or "/series/" in url.lower()
 
 def get_episodes_from_series(series_url: str):
-    """استخراج قائمة الحلقات من صفحة المسلسل الرئيسية"""
+    ensure_dependencies()
+    from playwright.sync_api import sync_playwright
+    from bs4 import BeautifulSoup
+
     episodes = []
     try:
-        resp = requests.get(series_url, headers=WEB_HEADERS, timeout=25)
-        soup = BeautifulSoup(resp.text, "html.parser")
-        
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            context = browser.new_context(user_agent=USER_AGENT)
+            page = context.new_page()
+            page.goto(series_url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(3000)
+            html = page.content()
+            browser.close()
+
+        soup = BeautifulSoup(html, "html.parser")
         seen_urls = set()
         for a in soup.find_all("a", href=True):
             href = a["href"].strip()
             text = a.get_text(" ", strip=True)
-            # البحث عن روابط الحلقات داخل صفحة المسلسل
             if ("/episodes/" in href or "حلقة" in text or "الحلقة" in text) and href.startswith("http"):
                 if href != series_url and href not in seen_urls:
                     seen_urls.add(href)
-                    # تنظيف عنوان الحلقة
-                    clean_title = re.sub(r'\s+', ' ', text).strip()
-                    if not clean_title:
-                        clean_title = href.split("/")[-2]
+                    clean_title = re.sub(r'\s+', ' ', text).strip() or href.split("/")[-2]
                     episodes.append({"title": clean_title, "url": href})
-        
-        # عكس الترتيب لتبدأ من الحلقة 1 صعوداً (لأن المواقع تعرض الأحدث أولاً)
         episodes.reverse()
     except Exception as e:
         print(f"Error fetching series page {series_url}: {e}")
@@ -68,11 +70,8 @@ def extract_with_browser(source_url: str) -> str:
     found_urls = []
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(
-                headless=True,
-                args=["--no-sandbox", "--disable-dev-shm-usage"]
-            )
-            context = browser.new_context(user_agent=WEB_HEADERS["User-Agent"])
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            context = browser.new_context(user_agent=USER_AGENT)
             page = context.new_page()
 
             def handle_request(request):
@@ -112,7 +111,7 @@ def extract_direct_url(source_url: str) -> str:
     try:
         cmd = [
             "yt-dlp", "--no-warnings", "--no-playlist",
-            "--user-agent", WEB_HEADERS["User-Agent"],
+            "--user-agent", USER_AGENT,
             "-f", "best[ext=mp4]/best", "-g", source_url
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -139,7 +138,6 @@ def main():
 
     existing_sources = {(r.get("source_url") or "").strip() for r in rows}
 
-    # 1. فحص إذا كان هناك رابط مسلسل كامل لإضافة حلقاته إلى الجدول
     for row in rows:
         source_url = (row.get("source_url") or "").strip()
         if source_url and is_series_page(source_url):
@@ -149,7 +147,7 @@ def main():
 
             print(f"Found series page: {series_title} -> Fetching episodes...")
             episodes = get_episodes_from_series(source_url)
-            print(f"Total episodes found on page: {len(episodes)}")
+            print(f"Total episodes found: {len(episodes)}")
 
             added_count = 0
             for ep in episodes:
@@ -167,10 +165,8 @@ def main():
                         existing_sources.add(ep["url"])
                         added_count += 1
                         if added_count >= MAX_EPISODES_PER_RUN:
-                            print(f"Reached limit of {MAX_EPISODES_PER_RUN} new episodes for this run.")
                             break
 
-    # 2. إعادة جلب الجدول المحدث واستخراج روابط الفيديو المباشرة للحلقات التي لم تُستخرج بعد
     resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
     rows = resp.json()
     m3u_lines = ["#EXTM3U"]
@@ -183,14 +179,12 @@ def main():
         source_url = (row.get("source_url") or "").strip()
         stream_url = (row.get("stream_url") or "").strip()
 
-        # تخطي صف صفحة المسلسل الرئيسية من ملف التشغيل حتى لا يظهر كحلقة معطلة
         if not source_url or is_series_page(source_url):
             continue
 
         if source_url.lower().endswith((".mp4", ".m3u8")):
             extracted = source_url
         elif not stream_url:
-            # استخراج الرابط فقط إذا كان عمود stream_url فارغاً لتسريع العملية
             extracted = extract_direct_url(source_url)
         else:
             extracted = stream_url
