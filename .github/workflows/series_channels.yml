@@ -1,4 +1,4 @@
-name: Build Mixed Series Channels
+name: Build Arabic Movies & Series Channels Only
 
 on:
   workflow_dispatch:
@@ -14,9 +14,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Sort Arabic Series First
+      - name: Keep Arabic Movies & Series Channels Only (No Rotana, No Foreign)
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           import urllib.request, re
 
           def fetch(url):
@@ -27,44 +27,33 @@ jobs:
                   return []
 
           ara_lines = fetch("https://iptv-org." + "github.io/iptv/languages/ara.m3u")
-          series_lines = fetch("https://iptv-org." + "github.io/iptv/categories/series.m3u")
 
-          arabic_series_keywords = [
+          # قنوات الأفلام والمسلسلات العربية فقط (بما فيها MBC وقنوات الدراما والسينما العربية)
+          include_keywords = [
               "drama", "series", "shahid", "weyyak", "maraya", "bab al hara",
-              "nasamat", "hayba", "dayaa", "boqaa", "buqaa", "kebeer", "roya",
-              "mbc", "rotana", "zee", "panoramic", "hekayat", "dubai", "abu dhabi",
-              "cbc", "dmc", "on drama", "nahar", "sada", "maspero", "lbc", "mtv",
-              "jadeed", "syria", "jordan", "comedy", "مسلسل", "دراما"
+              "nasamat", "hayba", "dayaa", "boqaa", "buqaa", "kebeer",
+              "mbc", "zee alwan", "zee aflam", "panoramic", "hekayat",
+              "dubai drama", "dubai one", "abu dhabi drama", "cbc drama", "dmc drama",
+              "on drama", "al nahar drama", "maspero zaman", "cinema", "aflam", "movie",
+              "مسلسل", "دراما", "أفلام", "سينما"
+          ]
+
+          # استبعاد قنوات روتانا وقنوات الأغاني والأخبار
+          exclude_keywords = [
+              "rotana", "روتانا", "music", "tarab", "clip", "aghanina", "أغاني", "طرب", "news", "إخبارية"
           ]
 
           translations = {
-              "Maraya": "مسلسل مرايا",
-              "Bab Al Hara": "مسلسل باب الحارة",
-              "Nasamat Ayloul": "مسلسل نسمات أيلول",
-              "Al Hayba": "مسلسل الهيبة",
-              "Dayaa Dayaa": "مسلسل ضيعة ضايعة",
-              "Buqaa Daw": "مسلسل بقعة ضوء",
-              "Boqaa Daw": "مسلسل بقعة ضوء",
-              "El Kebeer": "مسلسل الكبير أوي",
-              "Shahid": "شاهد",
-              "Weyyak": "وياك",
-              "Drama": "دراما",
-              "Series": "مسلسلات",
-              "Comedy": "كوميديا",
-              "Rotana": "روتانا",
-              "MBC": "إم بي سي",
-              "Roya": "رؤيا",
-              "Zee Alwan": "زي ألوان",
-              "Hekayat": "حكايات",
-              "Classic": "كلاسيك",
-              "Dubai": "دبي",
-              "Abu Dhabi": "أبوظبي",
-              "Maspero Zaman": "ماسبيرو زمان",
-              "Al Nahar": "النهار",
-              "Sada El Balad": "صدى البلد",
-              "Syria": "سوريا",
-              "Jordan": "الأردن",
-              "Plus": "بلس"
+              "Maraya": "مسلسل مرايا", "Bab Al Hara": "مسلسل باب الحارة",
+              "Nasamat Ayloul": "مسلسل نسمات أيلول", "Al Hayba": "مسلسل الهيبة",
+              "Dayaa Dayaa": "مسلسل ضيعة ضايعة", "Buqaa Daw": "مسلسل بقعة ضوء",
+              "Boqaa Daw": "مسلسل بقعة ضوء", "El Kebeer": "مسلسل الكبير أوي",
+              "Shahid": "شاهد", "Weyyak": "وياك", "Drama": "دراما",
+              "Series": "مسلسلات", "Aflam": "أفلام", "Cinema": "سينما",
+              "MBC": "إم بي سي", "Zee Alwan": "زي ألوان", "Zee Aflam": "زي أفلام",
+              "Hekayat": "حكايات", "Classic": "كلاسيك", "Dubai": "دبي",
+              "Abu Dhabi": "أبوظبي", "Maspero Zaman": "ماسبيرو زمان",
+              "Al Nahar": "النهار", "Sada El Balad": "صدى البلد", "Plus": "بلس"
           }
 
           def to_arabic(name):
@@ -74,7 +63,6 @@ jobs:
               return clean
 
           arabic_list = []
-          foreign_list = []
           seen_urls = set()
 
           for i in range(len(ara_lines) - 1):
@@ -83,39 +71,35 @@ jobs:
                   stream = ara_lines[i+1].strip()
                   raw_name = info.split(",")[-1].strip()
                   check = (info + " " + raw_name).lower()
-                  if any(k in check for k in arabic_series_keywords):
+
+                  if any(ex in check for ex in exclude_keywords):
+                      continue
+
+                  if any(inc in check for inc in include_keywords):
                       if stream in seen_urls:
                           continue
                       seen_urls.add(stream)
                       ar_name = to_arabic(raw_name)
-                      logo = re.search(r"tvg-logo=\"([^\"]*)\"", info)
+                      logo = re.search(r'tvg-logo="([^"]*)"', info)
                       logo_url = logo.group(1) if logo else ""
-                      arabic_list.append(f"#EXTINF:-1 tvg-logo=\"{logo_url}\" group-title=\"قنوات مسلسلات\",{ar_name}")
-                      arabic_list.append(stream)
+                      arabic_list.append((ar_name.lower(), f'#EXTINF:-1 tvg-logo="{logo_url}" group-title="قنوات مسلسلات",{ar_name}', stream))
 
-          for i in range(len(series_lines) - 1):
-              if series_lines[i].startswith("#EXTINF") and series_lines[i+1].startswith("http"):
-                  info = series_lines[i]
-                  stream = series_lines[i+1].strip()
-                  if stream in seen_urls:
-                      continue
-                  seen_urls.add(stream)
-                  raw_name = re.sub(r"\s*[\(\[].*?[\)\]]", "", info.split(",")[-1]).strip()
-                  logo = re.search(r"tvg-logo=\"([^\"]*)\"", info)
-                  logo_url = logo.group(1) if logo else ""
-                  foreign_list.append(f"#EXTINF:-1 tvg-logo=\"{logo_url}\" group-title=\"قنوات مسلسلات\",{raw_name}")
-                  foreign_list.append(stream)
+          arabic_list.sort(key=lambda x: x[0])
 
-          out = ["#EXTM3U"] + arabic_list + foreign_list
+          out = ["#EXTM3U"]
+          for _, eline, st in arabic_list:
+              out.append(eline)
+              out.append(st)
+
           with open("mixed_series.m3u", "w", encoding="utf-8") as f:
               f.write("\n".join(out) + "\n")
-          print(f"Arabic Series: {len(arabic_list)//2}, Foreign: {len(foreign_list)//2}")
-          '
+          print(f"Arabic Movies & Series Only: {len(arabic_list)} channels")
+          EOF
 
       - name: Commit file
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add mixed_series.m3u
-          git commit -m "Sort Arabic series channels before foreign" || exit 0
+          git commit -m "Keep Arabic movies & series only, exclude Rotana & foreign" || exit 0
           git push
