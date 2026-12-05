@@ -3,13 +3,15 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import urlparse, urljoin
 import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
 
-MAX_EPISODES_PER_RUN = 3
-CONCURRENT_TABS = 3
+# مضبوط على 5 حلقات للتجربة السريعة - غيره إلى 500 لما تبلش تنزل المسلسلات كاملة
+MAX_EPISODES_PER_RUN = 5
+CONCURRENT_TABS = 4
 
 HEADERS = {
     "apikey": SUPABASE_KEY,
@@ -31,58 +33,112 @@ def ensure_dependencies():
             subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages", "playwright", "beautifulsoup4"], check=True)
         subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=True)
 
-def is_series_page(url: str) -> bool:
-    return "/tvshows/" in url.lower() or "/series/" in url.lower()
+def is_series_url_by_pattern(url: str) -> bool:
+    u = url.lower()
+    keywords = ["/tvshows/", "/series/", "/season/", "playlist?list=", "/مسلسل", "%d9%85%d8%b3%d9%84%d8%b3%d9%84"]
+    return any(k in u for k in keywords)
 
-def format_episode_title(series_title: str, raw_text: str, fallback_num: int) -> str:
-    match = re.search(r'(?:الحلقة|حلقة|episode|ep)\s*(\d+)', raw_text, re.IGNORECASE)
+def extract_episode_number(text: str, fallback: int) -> int:
+    match = re.search(r'(?:الحلقة|حلقة|episode|ep|e)\s*[-:_]?\s*(\d+)', text, re.IGNORECASE)
     if match:
-        ep_num = int(match.group(1))
-    else:
-        nums = re.findall(r'\d+', raw_text)
-        ep_num = int(nums[-1]) if nums else fallback_num
+        return int(match.group(1))
+    nums = re.findall(r'\d+', text)
+    return int(nums[-1]) if nums else fallback
+
+def format_episode_title(series_title: str, ep_num: int) -> str:
+    if ep_num >= 100:
+        return f"{series_title} S01 E{ep_num:03d}"
     return f"{series_title} S01 E{ep_num:02d}"
 
-async def new_stealth_page(context):
-    page = await context.new_page()
-    await page.add_init_script("""
-        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-    """)
-    return page
+def get_ytdlp_playlist(series_url: str, series_title: str):
+    episodes = []
+    try:
+        cmd = [
+            "yt-dlp", "--flat-playlist", "--no-warnings",
+            "--print", "%(title)s|||%(webpage_url)s",
+            series_url
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        if res.returncode == 0:
+            lines = [l.strip() for l in res.stdout.splitlines() if "|||" in l]
+            for idx, line in enumerate(lines, start=1):
+                raw_title, ep_url = line.split("|||", 1)
+                ep_num = extract_episode_number(raw_title, idx)
+                episodes.append({
+                    "ep_num": ep_num,
+                    "title": format_episode_title(series_title, ep_num),
+                    "url": ep_url.strip()
+                })
+    except Exception as e:
+        print(f"yt-dlp playlist error: {e}")
+    return episodes
 
-async def get_episodes_from_series(context, series_url: str, series_title: str):
+async def detect_and_fetch_episodes(context, page_url: str, series_title: str):
+    """يكتشف تلقائياً إذا كانت الصفحة تحتوي على حلقات مسلسل من أي موقع ويسحبها مرتبة"""
+    if any(d in page_url.lower() for d in ["youtube.com", "youtu.be", "dailymotion.com"]) and "list=" in page_url.lower():
+        eps = get_ytdlp_playlist(page_url, series_title)
+        if eps:
+            return eps
+
     from bs4 import BeautifulSoup
     episodes = []
-    page = await new_stealth_page(context)
+    page = await context.new_page()
     try:
-        await page.goto(series_url, wait_until="domcontentloaded", timeout=60000)
-        # الانتظار حتى تتجاوز الصفحة فحص الحماية وتظهر روابط الحلقات
-        try:
-            await page.wait_for_selector("a[href*='/episodes/']", timeout=15000)
-        except Exception:
-            await page.wait_for_timeout(8000)
-
+        await page.goto(page_url, wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(3000)
         html = await page.content()
+
         soup = BeautifulSoup(html, "html.parser")
         seen_urls = set()
-        raw_list = []
-        for a in soup.find_all("a", href=True):
-            href = a["href"].strip()
-            text = a.get_text(" ", strip=True)
-            if ("/episodes/" in href or "حلقة" in text or "الحلقة" in text) and href.startswith("http"):
-                if href != series_url and href not in seen_urls:
-                    seen_urls.add(href)
-                    raw_list.append({"raw_text": text, "url": href})
+        raw_items = []
 
-        raw_list.reverse()
-        for idx, item in enumerate(raw_list, start=1):
-            clean_title = format_episode_title(series_title, item["raw_text"], idx)
-            episodes.append({"title": clean_title, "url": item["url"]})
+        ignore_words = ["جميع الحلقات", "أحدث الحلقات", "اخر الحلقات", "حلقات اليوم", "المزيد"]
+
+        for a in soup.find_all("a", href=True):
+            href = urljoin(page_url, a["href"].strip())
+            text = re.sub(r'\s+', ' ', a.get_text(" ", strip=True)).strip()
+
+            if not href.startswith("http") or href.rstrip("/") == page_url.rstrip("/"):
+                continue
+            if any(w in text for w in ignore_words):
+                continue
+
+            is_ep_link = (
+                "/episodes/" in href.lower()
+                or "/episode/" in href.lower()
+                or "%d8%ad%d9%84%d9%82%d8%a9" in href.lower()
+                or bool(re.search(r'(?:الحلقة|حلقة|episode)\s*\d+', text, re.IGNORECASE))
+            )
+
+            if is_ep_link and href not in seen_urls:
+                seen_urls.add(href)
+                raw_items.append({"text": text, "url": href})
+
+        # إذا كان الرابط رابط مسلسل صريح أو وجدنا 3 حلقات أو أكثر في الصفحة
+        if is_series_url_by_pattern(page_url) or len(raw_items) >= 3:
+            for idx, item in enumerate(raw_items, start=1):
+                ep_num = extract_episode_number(item["text"] + " " + item["url"], idx)
+                episodes.append({
+                    "ep_num": ep_num,
+                    "title": format_episode_title(series_title, ep_num),
+                    "url": item["url"]
+                })
+            # ترتيب الحلقات تصاعدياً من الحلقة 1 للأخيرة
+            episodes.sort(key=lambda x: x["ep_num"])
+
     except Exception as e:
-        print(f"Error fetching series page {series_url}: {e}")
+        print(f"Error scanning page {page_url}: {e}")
     finally:
         await page.close()
+
     return episodes
+
+def is_valid_video_url(url: str) -> bool:
+    u = url.lower()
+    ad_domains = ["google", "doubleclick", "facebook", "analytics", "adsystem", "ads", "popads", "exoclick"]
+    if any(ad in u for ad in ad_domains):
+        return False
+    return any(ext in u for ext in [".m3u8", ".mp4", "master.txt", "/manifest"])
 
 async def extract_single_episode(semaphore, context, row):
     async with semaphore:
@@ -90,26 +146,51 @@ async def extract_single_episode(semaphore, context, row):
         title = (row.get("title") or "بدون عنوان").strip()
         source_url = (row.get("source_url") or "").strip()
 
+        # 1. المحاولة السريعة عبر yt-dlp
+        try:
+            cmd = [
+                "yt-dlp", "--no-warnings", "--no-playlist",
+                "--user-agent", USER_AGENT,
+                "-f", "best[ext=mp4]/best", "-g", source_url
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if result.returncode == 0:
+                lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("http")]
+                if lines:
+                    extracted = lines[0]
+                    requests.patch(
+                        f"{SUPABASE_URL}/rest/v1/vod_items?id=eq.{item_id}",
+                        headers=HEADERS,
+                        json={"stream_url": extracted},
+                        timeout=15
+                    )
+                    print(f"Done (yt-dlp): {title}")
+                    return item_id, extracted
+        except Exception:
+            pass
+
+        # 2. المتصفح الشامل لتخطي صفحات المشاهدة وصيد الفيديو من أي مشغل
         found_urls = []
-        page = await new_stealth_page(context)
+        page = await context.new_page()
         try:
             def handle_request(request):
-                url = request.url
-                if (".m3u8" in url.lower() or ".mp4" in url.lower()) and "google" not in url.lower():
-                    if url not in found_urls:
-                        found_urls.append(url)
+                if is_valid_video_url(request.url) and request.url not in found_urls:
+                    found_urls.append(request.url)
 
             page.on("request", handle_request)
-            await page.goto(source_url, wait_until="domcontentloaded", timeout=60000)
-            await page.wait_for_timeout(5000)
+            await page.goto(source_url, wait_until="domcontentloaded", timeout=45000)
+            await page.wait_for_timeout(2500)
 
+            # البحث عن زر أو رابط "مشاهدة / شاهد / سيرفرات" الشائع في كل المواقع العربية
             watch_url = await page.evaluate("""() => {
+                const keywords = ['مشاهدة', 'شاهد', 'سيرفر', 'watch', '?post='];
                 const links = Array.from(document.querySelectorAll('a'));
                 for (const a of links) {
-                    const txt = (a.innerText || '').trim();
-                    const href = a.href || '';
-                    if (href.includes('?post=') || txt.includes('مشاهدة') || txt.includes('شاهد')) {
-                        if (href.startsWith('http') && !href.includes('#')) {
+                    const txt = (a.innerText || '').trim().toLowerCase();
+                    const href = (a.href || '').trim();
+                    if (!href.startsWith('http') || href.includes('#')) continue;
+                    for (const kw of keywords) {
+                        if (txt.includes(kw) || href.toLowerCase().includes(kw)) {
                             return href;
                         }
                     }
@@ -117,21 +198,24 @@ async def extract_single_episode(semaphore, context, row):
                 return null;
             }""")
 
-            if watch_url and watch_url != source_url:
-                await page.goto(watch_url, wait_until="domcontentloaded", timeout=60000)
-                await page.wait_for_timeout(4000)
+            if watch_url and watch_url.rstrip("/") != source_url.rstrip("/"):
+                await page.goto(watch_url, wait_until="domcontentloaded", timeout=45000)
+                await page.wait_for_timeout(3000)
             else:
-                try:
-                    btn = page.locator("text=مشاهدة").first
-                    if await btn.count() > 0:
-                        await btn.click(timeout=3000)
-                        await page.wait_for_timeout(4000)
-                except Exception:
-                    pass
+                for kw in ["مشاهدة", "شاهد", "Watch"]:
+                    try:
+                        btn = page.locator(f"text={kw}").first
+                        if await btn.count() > 0:
+                            await btn.click(timeout=2000)
+                            await page.wait_for_timeout(3000)
+                            break
+                    except Exception:
+                        pass
 
+            # النقر في منتصف الشاشة وداخل جميع الإطارات (iframes) لتشغيل الفيديو
             try:
                 await page.mouse.click(640, 360)
-                await page.wait_for_timeout(2500)
+                await page.wait_for_timeout(2000)
             except Exception:
                 pass
 
@@ -141,7 +225,7 @@ async def extract_single_episode(semaphore, context, row):
                         await frame.click("body", timeout=1500)
                     except Exception:
                         pass
-                await page.wait_for_timeout(4000)
+                await page.wait_for_timeout(4500)
 
         except Exception as e:
             print(f"Failed for {title}: {e}")
@@ -164,96 +248,3 @@ async def extract_single_episode(semaphore, context, row):
                 timeout=15
             )
             if patch_resp.status_code in (200, 204):
-                print(f"Done: {title} -> {extracted[:50]}...")
-                return item_id, extracted
-        else:
-            print(f"No stream found for: {title}")
-        return item_id, ""
-
-async def main_async():
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        print("Missing SUPABASE_URL or SUPABASE_KEY")
-        return
-
-    ensure_dependencies()
-    from playwright.async_api import async_playwright
-
-    resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
-    resp.raise_for_status()
-    rows = resp.json()
-
-    existing_map = {(r.get("source_url") or "").strip(): r for r in rows}
-
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=[
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-blink-features=AutomationControlled"
-            ]
-        )
-        context = await browser.new_context(
-            user_agent=USER_AGENT,
-            viewport={"width": 1280, "height": 720},
-            locale="ar-SA"
-        )
-
-        for row in rows:
-            source_url = (row.get("source_url") or "").strip()
-            if source_url and is_series_page(source_url):
-                series_title = (row.get("title") or "مسلسل").strip()
-                group_title = (row.get("group_title") or series_title).strip()
-                logo_url = (row.get("logo_url") or "").strip()
-
-                print(f"Fetching episodes for series: {series_title}")
-                episodes = await get_episodes_from_series(context, source_url, series_title)
-                print(f"Found {len(episodes)} episodes.")
-
-                added_count = 0
-                for ep in episodes:
-                    if ep["url"] not in existing_map:
-                        new_row = {
-                            "title": ep["title"],
-                            "group_title": group_title,
-                            "logo_url": logo_url,
-                            "source_url": ep["url"],
-                            "stream_url": ""
-                        }
-                        ins = requests.post(f"{SUPABASE_URL}/rest/v1/vod_items", headers=HEADERS, json=new_row, timeout=15)
-                        if ins.status_code in (200, 201):
-                            existing_map[ep["url"]] = new_row
-                            added_count += 1
-                            if added_count >= MAX_EPISODES_PER_RUN:
-                                break
-
-        resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
-        rows = resp.json()
-
-        pending_rows = [
-            r for r in rows
-            if (r.get("source_url") or "").strip()
-            and not is_series_page((r.get("source_url") or "").strip())
-            and not (r.get("source_url") or "").strip().lower().endswith((".mp4", ".m3u8"))
-            and not (r.get("stream_url") or "").strip()
-        ]
-
-        print(f"Extracting {len(pending_rows)} pending episodes...")
-        semaphore = asyncio.Semaphore(CONCURRENT_TABS)
-        tasks = [extract_single_episode(semaphore, context, r) for r in pending_rows]
-        if tasks:
-            await asyncio.gather(*tasks)
-
-        await browser.close()
-
-    resp = requests.get(f"{SUPABASE_URL}/rest/v1/vod_items?select=*&order=id.asc", headers=HEADERS, timeout=20)
-    rows = resp.json()
-    m3u_lines = ["#EXTM3U"]
-
-    for row in rows:
-        title = (row.get("title") or "بدون عنوان").strip()
-        group_title = (row.get("group_title") or "مسلسلات").strip()
-        logo_url = (row.get("logo_url") or "").strip()
-        source_url = (row.get("source_url") or "").strip()
-        stream_url = (row.get("stream_url") or "").strip()
-
