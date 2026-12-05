@@ -1,11 +1,19 @@
+قنوات فلسطينية|https://iptv-org.github.io/iptv/countries/ps.m3u
+قنوات أردنية|https://iptv-org.github.io/iptv/countries/jo.m3u
 قنوات عربية|https://iptv-org.github.io/iptv/languages/ara.m3u
 قنوات مسلسلات|https://raw.githubusercontent.com/anasaboalheja123-oss/top-iptv/main/mixed_series.m3u
-قنوات عالمية|https://iptv-org.github.io/iptv/languages/eng.m3u
+قنوات عبرية|https://iptv-org.github.io/iptv/languages/heb.m3u
+قنوات عبرية|https://iptv-org.github.io/iptv/countries/il.m3u
 قنوات تركية|https://iptv-org.github.io/iptv/languages/tur.m3u
 رياضة|https://iptv-org.github.io/iptv/categories/sports.m3u
 أفلام عالمية|https://iptv-org.github.io/iptv/categories/movies.m3u
 أطفال|https://iptv-org.github.io/iptv/categories/kids.m3u
 وثائقيات|https://iptv-org.github.io/iptv/categories/documentary.m3u
+أخبار عالمية|https://iptv-org.github.io/iptv/categories/news.m3u
+ترفيه ومنوعات|https://iptv-org.github.io/iptv/categories/entertainment.m3u
+موسيقى|https://iptv-org.github.io/iptv/categories/music.m3u
+طبخ ولايف ستايل|https://iptv-org.github.io/iptv/categories/lifestyle.m3u
 VOD|https://raw.githubusercontent.com/anasaboalheja123-oss/top-iptv/main/vod.m3u
 VOD_PUBLIC|https://raw.githubusercontent.com/anasaboalheja123-oss/top-iptv/main/public_vod.m3u
+
 
