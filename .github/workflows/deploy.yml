@@ -1,0 +1,22 @@
+name: Deploy VOD Data to Cloudflare Pages
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'vod_items.json' # افترض أن لديك هذا الملف في الجذر
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v3
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/pages-action@v1
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          projectName: 'your-project-name' # اسم المشروع في Cloudflare
+          directory: '.' # المجلد الذي يحتوي على ملف data.json
