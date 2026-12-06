@@ -33,6 +33,8 @@ def ensure_deps():
 
 def is_series_url(url: str) -> bool:
     u = url.lower()
+    if any(ep in u for ep in ["episode", "الحلقة", "%d8%ad%d9%84%d9%82%d8%a9"]):
+        return False
     return any(k in u for k in ["archive.org/details/", "/tvshows/", "/series/", "/season/", "/مسلسل", "%d9%85%d8%b3%d9%84%d8%b3%d9%84"])
 
 def get_ep_num(text: str, fallback: int) -> int:
@@ -147,7 +149,7 @@ async def main_async():
     m3u = ["#EXTM3U"]
     for r in rows:
         src = (r.get("source_url") or "").strip()
-        if r["id"] in series_ids or not src or is_series_url(src):
+        if r["id"] in series_ids or not src:
             continue
         link = (r.get("stream_url") or "").strip() or build_stream_link(src)
         if not (r.get("stream_url") or "").strip():
