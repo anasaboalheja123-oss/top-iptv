@@ -8,7 +8,7 @@ import requests
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "").strip()
-BRIDGE_URL = "https://workers.dev"
+BRIDGE_URL = "https://top-iptv-bridge.anasaboalheja123.workers.dev"
 
 MAX_EPISODES_PER_RUN = 500
 
