@@ -1,189 +1,61 @@
-# extract.py
+import pandas as pd
 import requests
-from bs4 import BeautifulSoup
-import json
-import os
-import urllib.parse
-import re
-from supabase import create_client, Client
 
-# 1. إعداد الاتصال بـ Supabase
-SUPABASE_URL = os.environ.get('SUPABASE_URL')
-SUPABASE_KEY = os.environ.get('SUPABASE_KEY')
-WORKER_URL = "https://top-iptv-bridge.anasaboalheja123.workers.dev"
+# --- الإعدادات (قم بتغييرها حسب بياناتك) ---
+SUPABASE_URL = "https://cltgbqavyofkdgzccvwb.supabase.co" 
+SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNsdGdicWF2eW9ma2RnemNjdndiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyOTQ5MzMsImV4cCI6MjExMTg3MDkzM30.hOOYb4lwRv-K1Czoy2ZO-yhIJck68-JCjxFPgve7j4Q"
+WORKER_URL = "https://top-iptv-bridge.anasaboalheja123.workers.dev/"
+OUTPUT_FILE = "vod.m3u"
 
-supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
-
-def get_series_data():
-    """جلب جميع المسلسلات من جدول vod_items"""
+def extract_vod():
+    # 1. جلب البيانات من Supabase
+    headers = {
+        "apikey": SUPABASE_KEY, 
+        "Authorization": f"Bearer {SUPABASE_KEY}"
+    }
+    
     try:
-        response = supabase.table('vod_items').select('*').execute()
-        return response.data
+        response = requests.get(SUPABASE_URL, headers=headers)
+        response.raise_for_status()
+        data = response.json()
     except Exception as e:
-        print(f"Error fetching data from Supabase: {e}")
-        return []
+        print(f"Error fetching data: {e}")
+        return
 
-def extract_episodes_from_html(html_content, site_name):
-    """استخراج روابط الحلقات بناءً على نوع الموقع"""
+    df = pd.DataFrame(data)
     
-    soup = BeautifulSoup(html_content, 'html.parser')
-    episodes_links = []
+    # 2. منطق "التصفية" (Formatting)
+    # الهدف: تحويل (group_title) إلى اسم المسلسل و (title) إلى رقم الحلقة
+    m3u_lines = []
+    m3u_lines.append("#EXTM3U")
+    m3u_lines.append("#EXT-X-TVG- lable=VOD System")
 
-    # --- منطق الاستخراج لكل موقع ---
-
-    if site_name == "qasat_ishq":
-        # مثال: البحث عن روابط في عناصر div معينة أو روابط تحتوي على كلمة episode
-        # يجب تعديل هذا الجزء حسب هيكلية صفحة "قصة عشق" الفعلية
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if '/episode/' in href or '/h/' in href:
-                episodes_links.append(href)
-
-    elif site_name == "cima4u":
-        # Cima4U عادة ما يكون لديه روابط مباشرة في جدول أو قائمة
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if '.mp4' in href or '.m3u8' in href or '/download/' in href:
-                episodes_links.append(href)
-
-    elif site_name == "mycima":
-        # MyCima قد يستخدم أزرار تحميل أو روابط مخفية
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if 'dl=' in href or 'file' in href:
-                episodes_links.append(href)
-
-    elif site_name == "akwam":
-        # Akwam قد يكون لديه هيكلية مختلفة
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if '/watch/' in href or '/video/' in href:
-                episodes_links.append(href)
-
-    elif site_name == "fushaar":
-        # Fushaar قد يستخدم iframe أو روابط مباشرة
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if 'episode' in href.lower() or 'ep' in href.lower():
-                episodes_links.append(href)
-
-    elif site_name == "3sk_onl":
-        # 3sk.onl قد يكون لديه هيكلية خاصة
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if 'stream' in href.lower() or 'play' in href.lower():
-                episodes_links.append(href)
-
-    elif site_name == "egybest":
-        # EgyBest معروف باستخدام روابط متعددة
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if any(ext in href for ext in ['.mp4', '.m3u8', '.mkv']):
-                episodes_links.append(href)
-
-    else:
-        # افتراضي: البحث عن أي رابط يحتوي على كلمات شائعة
-        links = soup.find_all('a', href=True)
-        for link in links:
-            href = link['href']
-            if any(keyword in href.lower() for keyword in ['episode', 'h', 'e']):
-                episodes_links.append(href)
-
-    # إزالة التكرارات
-    return list(set(episodes_links))
-
-def get_site_name_from_url(url):
-    """تحديد اسم الموقع بناءً على الرابط"""
-    if 'qasatishq' in url:
-        return "qasat_ishq"
-    elif 'cima4u' in url:
-        return "cima4u"
-    elif 'mycima' in url:
-        return "mycima"
-    elif 'akwam' in url:
-        return "akwam"
-    elif 'fushaar' in url:
-        return "fushaar"
-    elif '3sk.onl' in url:
-        return "3sk_onl"
-    elif 'egybest' in url:
-        return "egybest"
-    else:
-        return "unknown"
-
-def format_episode_name(series_title, episode_link, index):
-    """تنسيق اسم الحلقة بشكل موحد"""
-    return f"{series_title} S01 E{index:02d}"
-
-def update_supabase_and_generate_m3u(series_data):
-    """تحديث Supabase وتوليد ملف M3U"""
-    all_episodes = []
-    
-    for series in series_data:
-        title = series.get('title', 'Unknown')
-        logo_url = series.get('logo_url', '')
-        group_title = series.get('group_title', 'General')
-        source_url = series.get('source_url', '')
+    for index, row in df.iterrows():
+        # اسم المجموعة (مثلاً: مسلسل حب أعمى)
+        group = row['group_title'] if row['group_title'] else "General"
         
-        # تحديد نوع الموقع
-        site_name = get_site_name_from_url(source_url)
+        # اسم الحلقة (مثلاً: الحلقة 1)
+        title = row['title'] if row['title'] else f"Episode {index+1}"
         
-        # جلب محتوى الصفحة
-        try:
-            response = requests.get(source_url, headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            }, timeout=10)
-            response.raise_for_status()
-            
-            # استخراج الحلقات
-            episodes_links = extract_episodes_from_html(response.text, site_name)
-            
-            for idx, ep_url in enumerate(episodes_links, start=1):
-                # تنسيق اسم الحلقة
-                formatted_name = format_episode_name(title, ep_url, idx)
-                
-                # إنشاء رابط الجسر المخفي
-                encoded_url = urllib.parse.quote(ep_url)
-                bridge_url = f"{WORKER_URL}/?url={encoded_url}"
-                
-                episode_data = {
-                    "title": formatted_name,
-                    "group_title": group_title,
-                    "logo_url": logo_url,
-                    "source_url": source_url,
-                    "stream_url": bridge_url,
-                    "id": series.get('id')
-                }
-                
-                all_episodes.append(episode_data)
-                
-                # تحديث Supabase بكل حلقة
-                supabase.table('vod_items').insert(episode_data).execute()
-                
-        except Exception as e:
-            print(f"Error processing series {title}: {e}")
+        # الرابط الخام من الموقع (مثلاً: رابط قصة عشق)
+        source_url = row['source_url']
+        
+        # دمج رابط المصدر مع رابط الـ Worker (الجسر المخفي)
+        # هذا هو السر في "تصفية" الحلقات
+        final_url = f"{WORKER_URL}?url={source_url}"
+        
+        # تنسيق الاسم ليظهر في التطبيق: (اسم المسلسل S01 E01)
+        # إذا كنت تستخدم نظام S01 E01 في الـ title، ستكون النتيجة رائعة
+        display_name = f"{group} {title}"
+        
+        m3u_lines.append(f"#EXTINF:-1, {display_name}")
+        m3u_lines.append(final_url)
 
-    # توليد ملف M3U
-    generate_m3u(all_episodes)
-
-def generate_m3u(episodes):
-    """توليد ملف vod.m3u"""
-    with open('vod.m3u', 'w', encoding='utf-8') as f:
-        f.write("#EXTM3U\n")
-        for ep in episodes:
-            f.write(f"#EXTINF:-1, {ep['title']}\n")
-            f.write(f"#EXTVLCOPT:video-title={ep['title']}\n")
-            f.write(f"{ep['stream_url']}\n")
+    # 3. حفظ الملف النهائي
+    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(m3u_lines))
     
-    print("vod.m3u generated successfully.")
+    print(f"Done! {OUTPUT_FILE} generated with {len(df)} items.")
 
 if __name__ == "__main__":
-    data = get_series_data()
-    update_supabase_and_generate_m3u(data)
+    extract_vod()
