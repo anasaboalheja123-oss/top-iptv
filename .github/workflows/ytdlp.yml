@@ -21,7 +21,7 @@ jobs:
 
       - name: Install yt-dlp and requests
         run: |
-          pip install --upgrade yt-dlp requests pandas
+          pip install --upgrade yt-dlp requests pandas jsbeautifier
 
       - name: Run extract.py
         env:
