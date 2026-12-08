@@ -3,7 +3,7 @@ import requests
 
 # --- الإعدادات (قم بتغييرها حسب بياناتك) ---
 SUPABASE_URL = "https://cltghqavyofkdg7ccvub.supabase.co/rest/v1/vod_items?select=*"
-SUPABASE_KEY = "sb_publishable_6HUJwehEtiO_Pgvsyj8EtA_Bb2Wkihn"
+SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNsdGdicWF2eW9ma2RnemNjdndiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyOTQ5MzMsImV4cCI6MjExMTg3MDkzM30.hOOYb4lwRv-K1Czoy2ZO-yhIJck68-JCjxFPgve7j4Q"
 WORKER_URL = "https://top-iptv-bridge.anasaboalheja123.workers.dev/"
 OUTPUT_FILE = "vod.m3u"
 
