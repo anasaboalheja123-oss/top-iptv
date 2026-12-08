@@ -1,61 +1,74 @@
-import pandas as pd
 import requests
+import base64
+import re
+import json
 
-# --- الإعدادات (قم بتغييرها حسب بياناتك) ---
-SUPABASE_URL = "https://cltghqavyofkdg7ccvub.supabase.co/rest/v1/vod_items?select=*"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNsdGdicWF2eW9ma2RnemNjdndiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyOTQ5MzMsImV4cCI6MjExMTg3MDkzM30.hOOYb4lwRv-K1Czoy2ZO-yhIJck68-JCjxFPgve7j4Q"
-WORKER_URL = "https://top-iptv-bridge.anasaboalheja123.workers.dev/"
-OUTPUT_FILE = "vod.m3u"
+def unpack_js(html):
+    """محاكاة لوظيفة unpackJS في الجافاسكريبت"""
+    match = re.search(r'eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?),\s*(\d+),\s*(\d+),\s*\'([\s\S]*?)\'\.split\(\'\|\'\)', html)
+    if not match:
+        return html
+    
+    p, a, c, k = match.groups()
+    a, c = int(a), int(c)
+    words = k.split('|')
+    
+    def encode(n):
+        if n < a: return ""
+        res = encode(n // a)
+        n = n % a
+        res += chr(n + 29) if n > 35 else hex(n)[2:] # تبسيط للتحويل من base36
+        return res
 
-def extract_vod():
-    # 1. جلب البيانات من Supabase
+    # هذه العملية تقريبية لأن Python يحتاج لـ loop لمحاكاة الـ dict في JS
+    # ولكن للتبسيط في الاستخراج، نستخدم هذه الطريقة:
+    return p.replace(r'\b\w+\b', lambda m: words[int(m.group(0), 36)] if int(m.group(0), 36) < len(words) else m.group(0))
+
+def extract_video():
+    target_url = "https://qesen.net/watch/?post=eyJjb2RlRGFpbHkiOiJ4Nm1wNXIiLCJzZXJ2ZXJzIjpbeyJuYW1lIjoiQXJhYiBIRCIsImlkIjoiOWoxemhnbmhhenRlIn0seyJuYW1lIjoiZXN0cmVhbSIsImlkIjoicXowb3VseWF0N2tqIn0seyJuYW1lIjoiZXhwcmVzcyIsImlkIjoiaHR0cHM6XC9cL2Nsb3VkLm1haWwucnVcL3B1YmxpY1wvRzgzSFwvUGJINDZTWnlGIn0seyJuYW1lIjoib2sCInpkaCI6IjE4MTMyNDAyNzAzMDQwIn0seyJuYW1lIjoiUmVkIEhSInpkaCI6IjVlb3Zset3aTZ0bnYifV0sInBvc3RJRCI6IjYwMzIwIiwidHlwZSI6ImVwaXNvZGVzIiwiYmFja1VybCI6Imh0dHBzOlwvXC9xZXNlaC5uZXRcL2NsYXJ1c1wvdXphay1zZWhpci1lcGlzb2RlLTc2XC8ifQ=="
+    
     headers = {
-        "apikey": SUPABASE_KEY, 
-        "Authorization": f"Bearer {SUPABASE_KEY}"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": target_url
     }
-    
-    try:
-        response = requests.get(SUPABASE_URL, headers=headers)
-        response.raise_for_status()
-        data = response.json()
-    except Exception as e:
-        print(f"Error fetching data: {e}")
-        return
 
-    df = pd.DataFrame(data)
-    
-    # 2. منطق "التصفية" (Formatting)
-    # الهدف: تحويل (group_title) إلى اسم المسلسل و (title) إلى رقم الحلقة
-    m3u_lines = []
-    m3u_lines.append("#EXTM3U")
-    m3u_lines.append("#EXT-X-TVG- lable=VOD System")
+    print(f"Fetching: {target_url}")
+    resp = requests.get(target_url, headers=headers)
+    html = resp.text
 
-    for index, row in df.iterrows():
-        # اسم المجموعة (مثلاً: مسلسل حب أعمى)
-        group = row['group_title'] if row['group_title'] else "General"
-        
-        # اسم الحلقة (مثلاً: الحلقة 1)
-        title = row['title'] if row['title'] else f"Episode {index+1}"
-        
-        # الرابط الخام من الموقع (مثلاً: رابط قصة عشق)
-        source_url = row['source_url']
-        
-        # دمج رابط المصدر مع رابط الـ Worker (الجسر المخفي)
-        # هذا هو السر في "تصفية" الحلقات
-        final_url = f"{WORKER_URL}?url={source_url}"
-        
-        # تنسيق الاسم ليظهر في التطبيق: (اسم المسلسل S01 E01)
-        # إذا كنت تستخدم نظام S01 E01 في الـ title، ستكون النتيجة رائعة
-        display_name = f"{group} {title}"
-        
-        m3u_lines.append(f"#EXTINF:-1, {display_name}")
-        m3u_lines.append(final_url)
-
-    # 3. حفظ الملف النهائي
-    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
-        f.write("\n".join(m3u_lines))
-    
-    print(f"Done! {OUTPUT_FILE} generated with {len(df)} items.")
+    # 1. استخراج بيانات الـ Post (Base64)
+    post_param = target_url.split("?post=")[1] if "?post=" in target_url else ""
+    if post_param:
+        try:
+            data = json.loads(base64.b64decode(post_param).decode('utf-8'))
+            print(f"Servers found in Base64: {data.get('servers')}")
+            
+            # ترتيب السيرفرات حسب الأولوية (estream -> red -> arab)
+            priority = ["estream", "red", "arab"]
+            servers = data.get('servers', [])
+            
+            for srv in servers:
+                srv_name = srv.get('name', '').lower()
+                srv_id = srv.get('id', '')
+                
+                # بناء رابط الـ Embed (المشغل)
+                # نفترض أن الدومين هو arabhd.onl أو حسب core.js
+                embed_url = f"https://arabhd.onl/embed-{srv_id}.html"
+                
+                print(f"Testing Server: {srv_name} -> {embed_url}")
+                es_resp = requests.get(embed_url, headers=headers)
+                es_html = es_resp.text
+                
+                # تطبيق unpackJS (تبسيطاً)
+                unpacked_html = unpack_js(es_html)
+                
+                # البحث عن رابط m3u8
+                video = re.search(r'(https?://[^"\'\s<>]+\.(?:m3u8|mp4)[^"\'\s<>]*)', unpacked_html)
+                if video:
+                    print(f"✅ Found Video for {srv_name}: {video.group(1)}")
+                    # إذا كنت تريد أول رابط فقط، يمكنك عمل break هنا
+        except Exception as e:
+            print(f"Error parsing Base64: {e}")
 
 if __name__ == "__main__":
-    extract_vod()
+    extract_video()
