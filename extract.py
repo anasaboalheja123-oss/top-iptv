@@ -5,7 +5,7 @@ import json
 
 def unpack_js(html):
     """محاكاة لوظيفة unpackJS في الجافاسكريبت"""
-    match = re.search(r'eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?),\s*(\d+),\s*(\d+),\s*\'([\s\S]*?)\'\.split\(\'\|\'\)', html)
+    match = re.search(r"""eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([\s\S]*?)'\.split\('\|'\)""", html)
     if not match:
         return html
     
