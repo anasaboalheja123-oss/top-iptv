@@ -2,7 +2,7 @@ import pandas as pd
 import requests
 
 # --- الإعدادات (قم بتغييرها حسب بياناتك) ---
-SUPABASE_URL = "https://cltgbqavyofkdgzccvwb.supabase.co" 
+SUPABASE_URL = "https://cltghqavyofkdg7ccvub.supabase.co/rest/v1/vod_items?select=*"
 SUPABASE_KEY = "sb_publishable_6HUJwehEtiO_Pgvsyj8EtA_Bb2Wkihn"
 WORKER_URL = "https://top-iptv-bridge.anasaboalheja123.workers.dev/"
 OUTPUT_FILE = "vod.m3u"
