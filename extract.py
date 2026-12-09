@@ -1,120 +1,123 @@
-import base64
+#!/usr/bin/env python3
+"""تحميل سجلات JSON جاهزة إلى جدول public.vod_items في Supabase."""
+
 import json
 import os
 import re
-import jsbeautifier
-import requests
-
-# 1. جلب بيانات الاتصال بـ Supabase من متغيرات البيئة (Secrets)
-SUPABASE_URL = os.environ.get('SUPABASE_URL')
-SUPABASE_KEY = os.environ.get('SUPABASE_KEY')
-
-HEADERS = {
-    'User-Agent': (
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-    ),
-    'Referer': 'https://qesen.net',
-}
+import sys
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-def unpack_js(html):
-    """فك ضغط أكواد الجافاسكريبت المشفرة."""
-    packed_match = re.search(
-        r'(eval\(function\(p,a,c,k,e,[dr]\)\{.*?\}\(.*?\)\))',
-        html,
-        re.DOTALL,
-    )
-    if packed_match:
-        return jsbeautifier.beautify(packed_match.group(1))
-    return html
+class LoadError(Exception):
+    pass
 
 
-def get_vod_items():
-    """جلب البيانات من جدول vod_items في Supabase."""
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        print('❌ خطأ: لم يتم العثور على SUPABASE_URL أو SUPABASE_KEY')
-        return []
-
-    api_url = f'{SUPABASE_URL}/rest/v1/vod_items?select=*'
-    sb_headers = {
-        'apikey': SUPABASE_KEY,
-        'Authorization': f'Bearer {SUPABASE_KEY}',
-    }
-    resp = requests.get(api_url, headers=sb_headers)
-    if resp.status_code == 200:
-        return resp.json()
-    else:
-        print(f'❌ فشل الاتصال بـ Supabase: {resp.status_code} - {resp.text}')
-        return []
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
-def extract_direct_link(target_url):
-    """استخراج رابط m3u8 أو mp4 من رابط الصفحة."""
+def get_setting(name):
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise LoadError(f"المتغير {name} غير مضبوط في بيئة التشغيل.")
+    return value
+
+
+def load_rows(path):
     try:
-        if '?post=' in target_url:
-            post_data = target_url.split('?post=')[1]
-            post_data += '=' * ((4 - len(post_data) % 4) % 4)
-            decoded_str = base64.b64decode(post_data).decode(
-                'utf-8', errors='ignore'
-            )
-            decoded_data = json.loads(decoded_str)
-            servers = decoded_data.get('servers', [])
+        rows = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise LoadError(f"تعذّر قراءة ملف JSON: {path.name} ({type(exc).__name__}).") from exc
+    if not isinstance(rows, list) or not rows:
+        raise LoadError("المصدر لازم يكون قائمة JSON فيها صف واحد على الأقل.")
+    if not isinstance(rows[0], dict) or not rows[0]:
+        raise LoadError("الصف 1 ليس كائن JSON غير فارغ.")
+    keys = rows[0].keys()
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or row.keys() != keys:
+            raise LoadError(f"الصف {index} ليس كائن JSON بنفس الأعمدة الموجودة في الصف الأول.")
+    return rows
 
-            for srv in servers:
-                srv_id = srv.get('id', '')
-                embed_url = (
-                    srv_id
-                    if srv_id.startswith('http')
-                    else f'https://arabhd.onl{srv_id}.html'
-                )
 
-                es_resp = requests.get(embed_url, headers=HEADERS, timeout=10)
-                unpacked_html = unpack_js(es_resp.text)
+def save_rows(rows, project_url, api_key, conflict):
+    try:
+        project = urlsplit(project_url)
+        valid_url = (
+            project.scheme == "https" and project.hostname and not project.username
+            and project.password is None and project.path in ("", "/")
+            and not project.query and not project.fragment
+        )
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        raise LoadError("اضبط SUPABASE_URL على رابط HTTPS الأساسي لمشروع Supabase.")
 
-                video = re.search(
-                    r'(https?://[^"\'\s<>]+\.(?:m3u8|mp4)[^"\'\s<>]*)',
-                    unpacked_html,
-                )
-                if video:
-                    return video.group(1)
-    except Exception as e:
-        print(f'⚠️ خطأ أثناء استخراج الرابط ({target_url}): {e}')
-    return None
+    endpoint = f"https://{project.netloc}/rest/v1/vod_items"
+    prefer = "return=representation"
+    if conflict:
+        columns = [part.strip() for part in conflict.split(",")]
+        if len(set(columns)) != len(columns) or not all(
+            re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", col) for col in columns
+        ):
+            raise LoadError("VOD_CONFLICT_COLUMNS لازم يحتوي أسماء أعمدة مفصولة بفواصل من دون تكرار.")
+        for index, row in enumerate(rows, 1):
+            if any(row.get(col) is None for col in columns):
+                raise LoadError(f"الصف {index} فيه عمود مفقود أو قيمة null ضمن مفتاح التحديث.")
+        endpoint += "?" + urlencode({"on_conflict": ",".join(columns)})
+        prefer += ",resolution=merge-duplicates"
+
+    headers = {"apikey": api_key, "Content-Type": "application/json", "Prefer": prefer}
+    if not api_key.startswith(("sb_secret_", "sb_publishable_")):
+        headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        payload = json.dumps(rows, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, UnicodeError) as exc:
+        raise LoadError("الملف يحتوي على قيمة لا يمكن إرسالها بصيغة JSON صالحة.") from exc
+    request = Request(endpoint, data=payload, headers=headers, method="POST")
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=60) as response:
+            body = response.read()
+    except HTTPError as exc:
+        status = exc.code
+        try:
+            with exc:
+                error = json.loads(exc.read(8192))
+            code = error.get("code") if isinstance(error, dict) else None
+        except (OSError, ValueError):
+            code = None
+        suffix = f"، الرمز {code}" if isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{5,9}", code) else ""
+        raise LoadError(f"Supabase رجّع HTTP {status}{suffix}.") from exc
+    except (URLError, OSError) as exc:
+        raise LoadError(f"تعذّر تأكيد نتيجة طلب Supabase ({type(exc).__name__}). افحص الجدول قبل إعادة التشغيل.") from exc
+
+    try:
+        confirmed = json.loads(body)
+    except (UnicodeError, ValueError) as exc:
+        raise LoadError("Supabase لم يُرجع صفوفًا قابلة للتحقق؛ افحص الجدول قبل إعادة التشغيل.") from exc
+    if not isinstance(confirmed, list) or not all(isinstance(row, dict) for row in confirmed):
+        raise LoadError("استجابة Supabase ليست قائمة صفوف؛ افحص الجدول قبل إعادة التشغيل.")
+    if len(confirmed) != len(rows):
+        raise LoadError(f"أُرسل {len(rows)} صف، لكن Supabase رجّع {len(confirmed)}؛ افحص الجدول قبل إعادة التشغيل.")
+    return len(confirmed)
 
 
 def main():
-    items = get_vod_items()
-    print(f'تم جلب {len(items)} عنصر من جدول vod_items.')
-
-    m3u_lines = ['#EXTM3U']
-
-    for item in items:
-        # ⚠️ تأكد من تطابق أسماء الأعمدة هنا مع أعمدة جدولك في Supabase
-        title = item.get('title') or item.get('name') or 'بدون عنوان'
-        logo = item.get('logo') or item.get('poster') or ''
-        group = item.get('category') or item.get('group') or 'VOD'
-        page_url = item.get('url') or item.get('stream_url') or ''
-
-        if not page_url:
-            continue
-
-        print(f'جاري فحص: {title}...')
-        direct_url = extract_direct_link(page_url)
-
-        if direct_url:
-            print(f'✅ تم العثور على رابط مباشر: {title}')
-            m3u_lines.append(
-                f'#EXTINF:-1 tvg-logo="{logo}" group-title="{group}",{title}'
-            )
-            m3u_lines.append(direct_url)
-        else:
-            print(f'❌ لم يتم العثور على رابط لـ: {title}')
-
-    # حفظ النتيجة في ملف vod.m3u
-    with open('vod.m3u', 'w', encoding='utf-8') as f:
-        f.write('\n'.join(m3u_lines))
-    print('💾 تم تحديث وحفظ ملف vod.m3u بنجاح.')
+    try:
+        rows = load_rows(Path(os.environ.get("VOD_INPUT_FILE") or "vod_items.json"))
+        count = save_rows(
+            rows, get_setting("SUPABASE_URL"), get_setting("SUPABASE_KEY"),
+            os.environ.get("VOD_CONFLICT_COLUMNS", "").strip(),
+        )
+    except LoadError as exc:
+        print(f"خطأ: {exc}", file=sys.stderr)
+        return 1
+    print(f"Supabase أكّد كتابة {count} صف في vod_items.")
+    return 0
 
 
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    sys.exit(main())
