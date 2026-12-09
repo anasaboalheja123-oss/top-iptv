@@ -1,15 +1,13 @@
-name: Extract Direct Streams with yt-dlp
+name: Load VOD Items to Supabase
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '0 */6 * * *'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  extract:
+  load:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,21 +17,8 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install yt-dlp and requests
-        run: |
-          pip install --upgrade yt-dlp requests pandas jsbeautifier
-
-      - name: Run extract.py
+      - name: Load vod_items
+        run: python extract.py
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-        run: |
-          python3 extract.py
-
-      - name: Commit updated vod.m3u
-        run: |
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-          git add vod.m3u
-          git commit -m "Auto-update direct stream URLs via yt-dlp" || exit 0
-          git push
